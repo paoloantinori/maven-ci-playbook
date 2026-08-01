@@ -108,10 +108,38 @@ where the control group failed) -- correctness was never in question. 2 runs (25
 had Scalpel-specific failures attributed to reactor-ordering noise, not real test
 gaps.
 
-**Compute cost:** actual ~4.5h/week (median 17m/run, ~16% of PR runs triggered
-Scalpel shards), against an original estimate of 84h/week -- an 18x overestimate.
-The shadow group was cheaper to run than initially budgeted, which made the decision
-to retire it purely a benefit-side call, not a cost-side one.
+**Full-lifetime noise tally:** `scalpel-accuracy-check.sh`'s complete run over the
+shadow group's final window (2026-07-31 to 2026-08-01, 18 triggered runs) logged 121
+shard-level comparisons: 0 false negatives and 56 NOISE cases (control passed, the
+Scalpel-shadow shard failed) -- a **46% shard-level noise rate**. That rate alone
+reads like diffuse instability next to the earlier 25% sample, but averaging it
+obscures the real story. Sampling 11 of the 56 NOISE instances and reading the actual
+job logs found 10 of 11 (**91%**) reduce to a single mechanism: Scalpel's
+`skip-tests` mode skips `schema-util-common`'s tests when it judges that module
+unaffected, which also skips producing that module's test-jar, so every other
+module's `test-compile` phase that transitively depends on the test-jar fails at
+dependency resolution, not at test execution -- consistent with the runs where all 7
+shards fail simultaneously. The remaining case was genuine unrelated flakiness (a TLS
+handshake failure, unrelated to Scalpel). Noise has to be root-caused, not averaged: a
+46% noise rate looks like a broad reliability problem with the technique; it was
+overwhelmingly one fixable bug in how `skip-tests` mode interacts with the test-jar
+dependency.
+
+**Compute cost:** a full-lifetime enumeration of all 1526 PR-triggered `Verify`
+workflow runs (2026-07-15 to 2026-08-01, 17.88 days / 2.5545 weeks -- not a sample)
+found 351 runs (23%) that actually triggered the Scalpel shard matrix, totaling
+**254.9 hours** of shadow-group compute (43.6 minutes average per triggered run): a
+real weekly average of **99.8h/week** and a peak single day of **37.05h**
+(2026-07-20). Against the original ~84h/week estimate, that is roughly right --
+about 19% above the estimate, not the 18x overestimate an earlier, smaller sample
+(~4.5h/week, derived from N=2 clean runs) reported. That N=2 figure conflated a
+wall-clock critical-path timing delta (near zero, because shadow shards run off the
+merge critical path, not the compute they consume) with actual runner-minutes
+consumed -- see "When your own published number fails the audit" in
+`playbook/03-experiments.md` for how the full-population recomputation caught it. The
+shadow group's real cost was in line with what was originally budgeted; it did not
+make the retirement decision cheaper on the cost side, which kept the decision purely
+a benefit-side call (0% genuine beneficiary PRs, see above).
 
 **Dependency hygiene check:** `maven-dependency-plugin:analyze` confirmed `app`'s
 dependency graph wasn't artificially inflated by declaring unused dependencies --

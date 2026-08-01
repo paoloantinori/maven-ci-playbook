@@ -86,6 +86,17 @@ failures). Accuracy cleared the bar. It was the timing (-1.1% to -3.6%, inside t
 +/-30s noise floor) and the PR-mix analysis (`01-assess-first.md`, Measurement 3)
 that ultimately failed to justify keeping it as a blocking gate.
 
+The fuller picture, from the shadow group's final window (2026-07-31 to 2026-08-01,
+121 shard-level comparisons via `scalpel-accuracy-check.sh`): 0 false negatives held
+across the larger sample too, but the noise rate came in at 46%, not 25%. Root-causing
+a sample of those noise cases (rather than reporting the percentage and moving on)
+found 91% reduced to one mechanism: `skip-tests` mode skipping a module's tests also
+skips producing its test-jar, which breaks `test-compile` for every downstream module
+that depends on it. A 46% noise rate reads like a broad reliability problem; it was
+one fixable bug. Root-cause noise before you report it as a rate -- see
+`case-studies/scalpel-affected-modules.md`'s "Full-lifetime noise tally" for the
+detail.
+
 ## Harvest historical runs before burning new compute
 
 Before scheduling new CI runs specifically to gather experiment data, check whether
@@ -108,6 +119,40 @@ job-conclusion comparison, false-negative/noise classification) -- that would ne
 to accept a pair of job-name patterns for an arbitrary control/shadow group instead
 of Scalpel's specific naming convention, which is a real gap, not an oversight.
 Tracked as a backlog task (`backlog/`) for v2 rather than left silently unaddressed.
+
+## When your own published number fails the audit
+
+Harvesting historical runs is only as honest as what you do with the number once you
+have it. Apicurio's own retirement write-up (Discussion #8364) and PR #9131's body
+both published "actual compute cost ~4.5h/week (original 84h estimate was 18x
+over)." That figure was fact-checked before it went out a second time: someone
+compared it against the published write-up it was copied from, it matched, and it
+shipped as verified.
+
+The write-up itself was wrong. Its "actual compute cost" was derived from an N=2
+clean-run wall-clock timing delta (mean -45s -- the metric used to judge whether the
+shadow group delayed a merge), not from a sum of runner-minutes actually consumed.
+Those are different metrics: the shadow shards run in parallel off the merge critical
+path, so they can cost real compute while adding ~0s to wall-clock time. An N=2
+sample also cannot support any weekly claim regardless of which metric it measures.
+
+What caught it: a full-lifetime enumeration of all 1526 PR-triggered `Verify` runs
+(2026-07-15 to 2026-08-01), recomputed directly from raw job data --
+`completed_at - started_at` summed for every Scalpel-named job across every run, not
+a sample and not a re-read of the previously published number. That recomputation
+found 254.9 hours of total shadow-group compute, a 99.8h/week average -- roughly 22x
+the published 4.5h/week, and close to the original 84h/week estimate the write-up had
+called 18x too high. See `case-studies/scalpel-affected-modules.md`'s "Compute cost"
+for the corrected figures.
+
+**Lesson:** matching a secondary source is not verification. It only proves that two
+copies of the same number agree with each other; it says nothing about whether the
+number was right the first time. Recompute headline numbers from the raw population,
+every run, not a sample and not an intermediate summary, before publishing them. And
+when a published number is refuted, correct it publicly where it was published,
+rather than letting the wrong figure stand because the mistake was already out the
+door. This playbook's own thesis, "measure from raw data, don't trust a summary,"
+applies to the playbook's sources too.
 
 ## Kill criteria: decide in advance what "no" looks like
 
