@@ -166,11 +166,12 @@ test files each, 16 total -- negligible against the reactor's 615 test files).
 - The analysis scripts themselves (`scripts/classify-prs.sh`,
   `scripts/scalpel-timing-history.sh`, `scripts/scalpel-accuracy-check.sh`), which
   remain in the source `apicurio-registry` repo. This playbook's `tools/` directory
-  generalizes two of the three patterns: `classify-prs.sh` into
-  `tools/assess-pr-mix.sh`, and the timing-history approach into
-  `tools/assess-job-timings.sh`. The accuracy-checker (job-conclusion comparison
-  across a control/shadow pair) was **not** generalized -- it's tracked as future
-  work in `backlog/`, not silently dropped.
+  generalizes all three patterns: `classify-prs.sh` into
+  `tools/assess-pr-mix.sh`, the timing-history approach into
+  `tools/assess-job-timings.sh`, and the accuracy-checker into
+  `tools/assess-experiment-accuracy.sh` (job-conclusion comparison across a
+  control/shadow pair, accepting control/shadow name patterns as arguments instead
+  of Scalpel's hardcoded naming).
 
 ## Lessons (verbatim from the retrospective, Discussion #8364)
 

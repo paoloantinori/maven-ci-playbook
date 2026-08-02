@@ -64,9 +64,10 @@ correctness:
 - **False negatives: does the optimization ever pass where the control group
   fails?** This is the metric that actually matters -- a test the technique
   incorrectly skipped is a bug it let through. Apicurio Registry's own
-  `scripts/scalpel-accuracy-check.sh` (in the source `apicurio-registry` repo, not
-  generalized into this playbook's `tools/` -- see the note below) is the original
-  this pattern is drawn from: it compares shadow-group vs. control-group job
+  `scripts/scalpel-accuracy-check.sh` (which remains in the source
+  `apicurio-registry` repo; this playbook generalizes the pattern as
+  `tools/assess-experiment-accuracy.sh`) is the original this pattern is drawn
+  from: it compares shadow-group vs. control-group job
   *conclusions* across historical runs, not just durations, specifically to catch
   this.
 - **Noise (control passes, shadow fails):** distinct from a false negative. This is
@@ -112,13 +113,15 @@ multi-run mode, which generalizes the timing-history half of the pattern: scan
 completed runs first, only trigger new ones if the history is too thin or too old to
 answer the question.
 
-**What this playbook does and doesn't generalize:** `tools/assess-job-timings.sh`
-generalizes the *timing* half of the pattern (durations, mean/min/max/stddev across
-N runs). It does not generalize the *accuracy* half (`scalpel-accuracy-check.sh`'s
-job-conclusion comparison, false-negative/noise classification) -- that would need
-to accept a pair of job-name patterns for an arbitrary control/shadow group instead
-of Scalpel's specific naming convention, which is a real gap, not an oversight.
-Tracked as a backlog task (`backlog/`) for v2 rather than left silently unaddressed.
+**What this playbook generalizes:** both halves of the pattern now have a
+generalized tool in this playbook's `tools/`. `tools/assess-job-timings.sh`
+generalizes the *timing* half (durations, mean/min/max/stddev across N runs), and
+`tools/assess-experiment-accuracy.sh` generalizes the *accuracy* half
+(`scalpel-accuracy-check.sh`'s job-conclusion comparison and
+false-negative/noise classification). It accepts a pair of control/shadow job-name
+patterns as arguments (rather than Scalpel's hardcoded naming convention), so it
+works for any control/shadow experiment, not just that repo's shadow group. The
+originals remain in the source `apicurio-registry` repo.
 
 ## When your own published number fails the audit
 
