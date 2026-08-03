@@ -1,7 +1,7 @@
 ---
 id: TASK-16
 title: Add a run-all driver that emits the skill report skeleton without an agent
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
 updated_date: '2026-08-03 07:59'
@@ -38,3 +38,6 @@ It should also degrade honestly: if gh is unauthenticated, or the reactor does n
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+Landed. assess-all.sh chains the 4 measurements, emits the Step 6 skeleton (measurements filled, verdicts empty), degrades honestly. End-to-end tested in CI via the full-reactor gh scenario. Also fixed a --json+--emit-config regression the driver exposed.
