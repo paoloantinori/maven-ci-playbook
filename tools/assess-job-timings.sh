@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# @help
 # assess-job-timings.sh -- Per-job CI durations, with variance across runs.
 #
 # Measurement #4 from playbook/01-assess-first.md: a single CI run's timing
@@ -43,6 +44,7 @@
 # back the scan will widen its listing window. See tools/lib/gh-runs.sh.
 #
 # Requires: gh, python3
+# @end
 set -euo pipefail
 
 # Sourced relative to this script, not to the caller's working directory, so a
@@ -77,7 +79,15 @@ while [[ $# -gt 0 ]]; do
     --runs) require_value "$@"; RUNS="$2"; shift 2 ;;
     --branch) require_value "$@"; BRANCH="$2"; shift 2 ;;
     --json) JSON=1; shift ;;
-    -h|--help) grep '^#' "$0" | sed 's/^#//'; exit 0 ;;
+    -h|--help)
+      # Print only the @help..@end block, not every column-0 comment: the file
+      # carries maintainer rationale (sourcing-relative-to-script-dir notes,
+      # heredoc/stdin plumbing, exit-code parity decisions) that is valuable in
+      # place but is not user help. The sentinels delimit what a reader typing
+      # -h needs; everything else stays where it is.
+      sed -n '/^# @help$/,/^# @end$/{/^# @/d;s/^# \?//;p}' "$0"
+      exit 0
+      ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done

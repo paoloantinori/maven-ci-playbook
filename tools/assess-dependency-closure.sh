@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# @help
 # assess-dependency-closure.sh -- Hub module dependency closure for a Maven reactor.
 #
 # Measurement #2 from playbook/01-assess-first.md, and the input Measurement #3
@@ -73,6 +74,7 @@
 #     Measurement 3, which then produces a confident, fully-formatted, wrong
 #     beneficiary percentage. That silent-wrong-answer path is the one this
 #     playbook exists to close.
+# @end
 #
 # Config emission (--emit-config):
 #
@@ -154,7 +156,15 @@ while [[ $# -gt 0 ]]; do
     --keep-logs) require_value "$@"; KEEP_LOGS="$2"; shift 2 ;;
     --emit-config) require_value "$@"; EMIT_CONFIG="$2"; shift 2 ;;
     --json) JSON=1; shift ;;
-    -h|--help) grep '^#' "$0" | sed 's/^#//'; exit 0 ;;
+    -h|--help)
+      # Print only the @help..@end block, not every column-0 comment: this file
+      # carries the longest header in the repo (config-emission folding rules,
+      # hop-count arithmetic, Maven log-format parsing notes) that is valuable in
+      # place but is not user help. The sentinels delimit what a reader typing -h
+      # needs; everything else stays where it is.
+      sed -n '/^# @help$/,/^# @end$/{/^# @/d;s/^# \?//;p}' "$0"
+      exit 0
+      ;;
     -*) echo "Unknown argument: $1" >&2; echo "$USAGE" >&2; exit 1 ;;
     *)
       if [[ -n "$REPO_ROOT" ]]; then

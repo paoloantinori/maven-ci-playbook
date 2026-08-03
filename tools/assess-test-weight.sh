@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# @help
 # assess-test-weight.sh -- Per-module test-file distribution for a Maven reactor.
 #
 # Measurement #1 from playbook/01-assess-first.md: before adopting any
@@ -42,6 +43,7 @@
 # top-level entry (e.g. schema-util/avro rolls up into schema-util). This
 # keeps the tool generic across repos with flat module layouts (module/) and
 # nested ones (category/module/).
+# @end
 set -euo pipefail
 
 REPO_ROOT=""
@@ -72,7 +74,12 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      grep '^#' "$0" | sed 's/^#//'
+      # Print only the @help..@end block, not every column-0 comment: the file
+      # carries maintainer rationale (find/pipefail interactions, the <root>
+      # naming note, locale pinning) that is valuable in place but is not user
+      # help. The sentinels delimit what a reader typing -h needs; everything
+      # else stays where it is.
+      sed -n '/^# @help$/,/^# @end$/{/^# @/d;s/^# \?//;p}' "$0"
       exit 0
       ;;
     # Unknown options must be rejected, not absorbed by the positional branch
