@@ -109,29 +109,40 @@ hub in Measurement 1's sense and points the opposite way. Report which of the tw
 it is.
 
 **Agent B -- dependency closure shape:**
-No single script for this (per `playbook/01-assess-first.md`, Measurement 2). Run,
-against the hub module Agent A identified:
 ```bash
-mvn dependency:tree -Dscope=test -pl <hub-module> -am
+./tools/assess-dependency-closure.sh <target-repo-root> [--hub <module>] [--profile <spec>] [--emit-config <file>]
 ```
-Return, explicitly separated: (1) direct `compile`-scope closure members, (2)
-direct `test`-scope closure members, (3) transitive-only members and how many hops
-down they sit, (4) anything a build profile (release, `-Dfull`, native-image) adds
-that the default reactor doesn't show. Do not collapse "direct" and "transitive"
-into one undifferentiated list -- the distinction is what determines whether a
-one-hop dependency-graph edit changes the closure or a module needs to actually
-move. Also record the default and profile-activated module counts (`mvn validate`'s
-"Reactor Build Order" output, not an inferred estimate).
+This is Measurement 2's tool (per `playbook/01-assess-first.md`). `--hub` defaults
+to whatever `assess-test-weight.sh` flagged in Agent A, so the two measurements
+chain without a human copying a module name between them; pass `--hub` only to
+override. The tool runs `mvn dependency:tree` at test scope and at compile scope,
+parses both, and returns exactly the four-way split the manual walk used to
+approximate: (1) direct `compile`-scope closure members, (2) direct `test`-scope
+closure members, (3) transitive-only members with their hop counts, (4) anything a
+build profile adds (pass `--profile`, e.g. `--profile -Dfull`). It also cross-checks
+its module count against Maven's own `[n/N]` Reactor Build Order counter and
+refuses (exit 1) rather than publishing a partial closure when the reactor does not
+build. A committed tool with a refusal path is stronger evidence than a manual walk,
+so treat its output as instrument output, not as a guess to second-guess.
+
+Keep the manual `mvn dependency:tree -Dscope=test -pl <hub-module> -am` as the
+documented fallback for the one case the tool cannot handle: a reactor that does
+not build at all, where the tool refuses and the manual walk is the only way to get
+a (clearly-labelled, lower-confidence) number.
 
 **Agent C -- PR mix:**
 Using Step 2's verbatim path-filter patterns (not the example Apicurio config, not
-invented defaults) and Agent B's closure findings:
+invented defaults) and the config Agent B's `--emit-config` produced:
 ```bash
-./tools/assess-pr-mix.sh --repo <owner/name> --config <derived-config-file> --since <2-4 weeks back> --limit 30-40
+./tools/assess-pr-mix.sh --repo <owner/name> --config <emit-config-output> --since <2-4 weeks back> --limit 30-40
 ```
-Build the config file's `HUB_CLOSURE_PATTERNS` from Agent B's direct+transitive
-closure list, not from `tools/pr-mix-config.example.conf` verbatim -- that file is
-Apicurio Registry's own derived answer, not a template of path names to reuse.
+Have Agent B pass `--emit-config <file>` so the config's `HUB_CLOSURE_PATTERNS` is
+generated from the measured closure, not hand-transcribed out of the report. That
+transcription step is what produced `tools/pr-mix-config.example.conf`'s wrong
+pattern (an over-broad prefix that inflated the beneficiary ceiling), so do not
+reproduce it by hand here: `--emit-config` exists to remove it. Do not copy
+`pr-mix-config.example.conf` verbatim either; that file is Apicurio Registry's own
+derived answer, not a template of path names to reuse.
 Return the full classification table and the `BENEFICIARY` percentage specifically,
 since that's the number Step 4 needs.
 
@@ -279,6 +290,15 @@ Mirrors the source command's own false-positive list, adapted to this domain:
   reconcile), that's a tooling finding to flag and fix, not a structural fact about
   the repo to build a verdict on. `playbook/01-assess-first.md`'s tooling note is
   the worked example of exactly this distinction.
+- **Instrument provenance changes confidence, not just the number.** A closure
+  produced by `tools/assess-dependency-closure.sh` (a committed tool that
+  cross-checks its module count against Maven's own `[n/N]` counter and refuses
+  rather than emitting a partial closure) is stronger evidence than a manual
+  `mvn dependency:tree` walk, which can miss a silent truncation and carries no
+  such refusal path. A Measurement B from the tool can anchor an ADOPT-or-experiment
+  verdict; a Measurement B from the manual fallback (a reactor that would not build)
+  is "plausible but unverified" and the report says so. Do not score the two as
+  equal.
 - **"Disqualified elsewhere" is not "disqualified here."** A technique this
   playbook's own case studies retired for Apicurio Registry (Scalpel) is not
   automatically disqualified for the target repo -- rerun the measurements. The
@@ -293,7 +313,11 @@ Mirrors the source command's own false-positive list, adapted to this domain:
   NEEDS-MEASUREMENT or ADOPT verdicts on techniques that change test-skipping
   behavior -- a clean assessment is a green light to *experiment* per that page, not
   a green light to merge a blocking gate directly.
-- It does not fabricate a Measurement B script run where none exists. Agent B's
-  `dependency:tree` walk is manual-but-guided, not a canned tool -- treat its output
-  with the same evidentiary weight as Agents A/C/D's tool output, not less, but
-  don't pretend a tool ran it.
+- It does not invent a Measurement B result. Agent B's closure is produced by
+  `tools/assess-dependency-closure.sh`, a committed tool with a refusal path (exit
+  1 when the reactor does not build, rather than a partial closure). Treat its
+  output as instrument output, the same evidentiary class as Agents A/C/D. The one
+  case where a manual `mvn dependency:tree` walk is the right call is a reactor
+  that will not build at all, where the tool refuses: then the manual walk is the
+  fallback, its output is clearly lower-confidence than a tool-produced closure,
+  and the report must say so rather than presenting it as if the tool ran.
