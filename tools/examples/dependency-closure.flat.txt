@@ -1,0 +1,48 @@
+Running: mvn -T1 -B validate
+Running: mvn -T1 -B dependency:tree -Dscope=test -pl core -am
+Dependency closure (Measurement 2) for hub module: core
+Repo:        @FIXTURE@
+Hub:         fixture:core  [--hub argument]
+Maven:       mvn -T1 -B
+Tree:        dependency:tree -Dscope=test -pl core -am
+
+=== 1. Direct dependencies at compile-family scope (0) ===
+A one-hop pom edit in the hub changes this set. These are the modules an
+affected-module tool sees first when it walks the hub's POM.
+
+(none)
+
+=== 2. Direct dependencies at TEST scope (0) ===
+Invisible to a compile-scope-only read of the graph, and counted in full by
+every affected-module tool that walks the POM: a change here still runs the
+hub's tests.
+
+(none)
+
+=== 3. Transitive-only closure members (0) ===
+Not declared by the hub at all. HOPS is the number of POM edges between the hub
+and the module, so HOPS=2 means one intermediate module. Removing the hub's one
+direct edge into a family drops everything below it, which is the edit these hop
+counts price.
+
+(none)
+
+=== 4. Reactor size and closure fraction ===
+Default reactor:    4 modules  (counted from Reactor Build Order)
+
+  No --profile given. A profile-gated <module> entry, or a profile-gated
+  <dependency>, would be invisible in the numbers above. Re-run with
+  --profile SPEC to price that difference instead of assuming it is zero.
+
+Closure members: 1  (0 dependencies + the hub itself)
+Closure as a fraction of the default reactor:  1/4 = 25.0%
+Third-party (non-reactor) artifacts in the tree, not counted above: 0
+
+Reactor modules OUTSIDE the hub's closure (3 of 4). This is the whole population
+a module-level skip technique can ever help on; Measurement 3 tells you how often
+real PRs actually land in it:
+MODULE PATH  ARTIFACT
+------------------------------
+api          fixture:api
+util         fixture:util
+.            fixture:flat-root

@@ -1,0 +1,32 @@
+Scanning for the 5 most recent completed runs of workflow 'verify.yaml' in owner/name...
+  control pattern: Unit Tests / 
+  shadow pattern:  Unit Tests (Scalpel) / 
+
+Runs listed:    5      (most recent of any status)
+Runs completed: 4      (success or failure)
+Runs sampled:   4      (asked for 5: the workflow has only 5 run(s) in this repo/branch, 4 of them completed)
+
+(! 1 invariant warning(s) -- counts below exclude the affected pairs)
+  - run 6003: two control jobs reduce to the same key 'dup' with conflicting conclusions (success then failure); dropping the pair so it isn't silently flattened into one. Check for duplicate shard names or narrow --control-pattern.
+
+RUN           PAIRS   MATCH  FALSE_NEG   NOISE
+------------------------------------------------
+6001              0   (no control/shadow pairs detected)
+6002              0   (no control/shadow pairs detected)
+6003              0   (no control/shadow pairs detected)
+6005              0   (no control/shadow pairs detected)
+
+=== Aggregate ===
+Runs sampled:         4
+  with pairs:         0
+  skipped (no pairs): 4
+Total pairs:          0
+  MATCH:              0
+  FALSE_NEGATIVE:     0
+  NOISE:              0
+  (no pairs: rates undefined)
+
+No control/shadow pairs detected across any run. The patterns may not
+match this workflow's job names; inspect a run's jobs with
+`gh run view <id> --json jobs --jq '.jobs[].name'` and adjust
+--control-pattern / --shadow-pattern. (The scan itself succeeded.)

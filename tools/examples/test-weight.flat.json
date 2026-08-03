@@ -1,0 +1,27 @@
+{
+  "total": 6,
+  "hub_threshold": 40,
+  "modules": [
+    {
+      "name": "core",
+      "files": 3,
+      "share": "50.0"
+    },
+    {
+      "name": "util",
+      "files": 2,
+      "share": "33.3"
+    },
+    {
+      "name": "api",
+      "files": 1,
+      "share": "16.7"
+    }
+  ],
+  "hubs": [
+    {
+      "name": "core",
+      "share": "50.0"
+    }
+  ]
+}
