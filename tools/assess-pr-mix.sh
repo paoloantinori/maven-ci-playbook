@@ -14,7 +14,17 @@
 # (copy them out of your dorny/paths-filter block, don't invent new ones).
 #
 # Usage:
-#   ./assess-pr-mix.sh --repo OWNER/NAME --config FILE [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit N]
+#   ./assess-pr-mix.sh --repo OWNER/NAME --config FILE [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit N] [--json]
+#
+# --json          emit the table's data as JSON on stdout instead of the human
+#                 table and summary, for callers that parse the output. Same
+#                 fields, same numbers, same source of truth: {repo, range,
+#                 limit, prs:[{pr,title,classification}], summary:{listed,
+#                 classified, dropped:{total,rate,api,empty},
+#                 counts:{hub_affected,beneficiary,ci_only,no_unit},
+#                 triggers_unit, beneficiary_share}}. The prs array carries one
+#                 entry per listed PR (drops included), mirroring the human table
+#                 which prints DROPPED(api)/EMPTY_DIFF rows.
 #
 # Config file (parsed as data, NOT executed; see tools/pr-mix-config.example.conf):
 #   JAVA_PATTERNS   grep -E regex: paths that trigger your unit-test job(s).
@@ -73,6 +83,7 @@ CONFIG=""
 SINCE="$(date -d '14 days ago' +%Y-%m-%d 2>/dev/null || date -v-14d +%Y-%m-%d)"
 UNTIL=""
 LIMIT=100
+JSON=0
 
 # Under `set -u` a bare "$2" on a flag given without a value dies with a raw
 # "unbound variable" trace and no usage line. Check first so the user gets an
@@ -91,6 +102,7 @@ while [[ $# -gt 0 ]]; do
     --since) require_value "$@"; SINCE="$2"; shift 2 ;;
     --until) require_value "$@"; UNTIL="$2"; shift 2 ;;
     --limit) require_value "$@"; LIMIT="$2"; shift 2 ;;
+    --json) JSON=1; shift ;;
     -h|--help) grep '^#' "$0" | sed 's/^#//'; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
@@ -281,7 +293,8 @@ count_dropped_empty=0
 
 errfile=$(mktemp)
 prfile=$(mktemp)
-trap 'rm -f "$errfile" "$prfile"' EXIT
+rowsfile=$(mktemp)
+trap 'rm -f "$errfile" "$prfile" "$rowsfile"' EXIT
 
 # Fetch one PR's changed-file list, retrying on rate-limit responses.
 # Prints the list on stdout; returns non-zero if every attempt failed, so the
@@ -334,7 +347,14 @@ if [[ -n "$UNTIL" ]]; then
   RANGE="merged:${SINCE}..${UNTIL}"
 fi
 
-echo "Classifying merged PRs in $REPO (limit=$LIMIT, range=$RANGE)..."
+# The "Classifying..." banner and the table header are human output: under
+# --json the whole stdout is the JSON object, so a stray line here would make
+# the output unparseable. Printed to stderr they would survive (jq only reads
+# stdout), but they carry no information a machine caller wants, so they are
+# suppressed outright rather than redirected.
+if [[ "$JSON" != "1" ]]; then
+  echo "Classifying merged PRs in $REPO (limit=$LIMIT, range=$RANGE)..."
+fi
 
 # The PR list is fetched to a file first so its exit status can be checked. Fed
 # straight into the loop as `done < <(gh pr list ...)` the status is invisible,
@@ -354,21 +374,31 @@ if ! gh pr list --repo "$REPO" --state merged --limit "$LIMIT" --search "$RANGE"
   exit 1
 fi
 
-echo ""
-printf "%-7s %-15s %s\n" "PR" "CLASS" "TITLE"
-printf "%s\n" "--------------------------------------------------------------"
+if [[ "$JSON" != "1" ]]; then
+  echo ""
+  printf "%-7s %-15s %s\n" "PR" "CLASS" "TITLE"
+  printf "%s\n" "--------------------------------------------------------------"
+fi
 
 while IFS=$'\t' read -r pr title; do
   count_listed=$((count_listed + 1))
 
   if ! files=$(fetch_pr_files "$pr"); then
     count_dropped_api=$((count_dropped_api + 1))
-    printf "%-7s %-15s %s\n" "#$pr" "DROPPED(api)" "${title:0:60}"
+    class="DROPPED(api)"
+    printf '%s\t%s\t%s\n' "#$pr" "$class" "$title" >> "$rowsfile"
+    if [[ "$JSON" != "1" ]]; then
+      printf "%-7s %-15s %s\n" "#$pr" "$class" "${title:0:60}"
+    fi
     continue
   fi
   if [[ -z "$files" ]]; then
     count_dropped_empty=$((count_dropped_empty + 1))
-    printf "%-7s %-15s %s\n" "#$pr" "EMPTY_DIFF" "${title:0:60}"
+    class="EMPTY_DIFF"
+    printf '%s\t%s\t%s\n' "#$pr" "$class" "$title" >> "$rowsfile"
+    if [[ "$JSON" != "1" ]]; then
+      printf "%-7s %-15s %s\n" "#$pr" "$class" "${title:0:60}"
+    fi
     continue
   fi
 
@@ -394,7 +424,14 @@ while IFS=$'\t' read -r pr title; do
   fi
 
   total=$((total + 1))
-  printf "%-7s %-15s %s\n" "#$pr" "$class" "${title:0:60}"
+  # The full title goes to the TSV (the human table truncates to 60 cols with
+  # ${title:0:60}; the JSON carries it untruncated, which is what a machine
+  # caller wants). The pr id is stored as "#<n>" to mirror the table's column
+  # exactly, so the JSON and the human label for a row cannot disagree.
+  printf '%s\t%s\t%s\n' "#$pr" "$class" "$title" >> "$rowsfile"
+  if [[ "$JSON" != "1" ]]; then
+    printf "%-7s %-15s %s\n" "#$pr" "$class" "${title:0:60}"
+  fi
 done < "$prfile"
 
 # Every percentage below goes through awk, never through $(( c * 100 / t )).
@@ -415,6 +452,48 @@ pct_of() {
 count_unit=$((count_hub_affected + count_beneficiary + count_ci_only))
 count_dropped=$((count_dropped_api + count_dropped_empty))
 drop_rate=$(pct_of "$count_dropped" "$count_listed")
+
+# --json emits the same data the human table and summary render from, for
+# callers that parse the output (the assessment skill's agents). It shares the
+# table's source of truth ($rowsfile, one row per listed PR) and the same
+# pct_of percentages, so the two outputs cannot disagree on a number. Built with
+# jq from TSV rather than hand-assembled, so PR titles containing quotes or
+# backslashes are escaped correctly rather than producing invalid JSON.
+#
+# The summary's integer counts are passed as --argjson (plain integers, safe).
+# The percentages (beneficiary_share, drop rate) are passed as --arg strings to
+# preserve the one-decimal format pct_of produces, matching what the human line
+# prints; a consumer reads them as the same value the table shows.
+if [[ "$JSON" == "1" ]]; then
+  ben_share=$(pct_of "$count_beneficiary" "$total")
+  jq -n -c \
+    --arg repo "$REPO" \
+    --arg range "$RANGE" \
+    --argjson limit "$LIMIT" \
+    --rawfile prs /dev/stdin \
+    --argjson listed "$count_listed" \
+    --argjson classified "$total" \
+    --argjson dr_total "$count_dropped" \
+    --arg dr_rate "$drop_rate" \
+    --argjson dr_api "$count_dropped_api" \
+    --argjson dr_empty "$count_dropped_empty" \
+    --argjson hub "$count_hub_affected" \
+    --argjson ben "$count_beneficiary" \
+    --argjson ci "$count_ci_only" \
+    --argjson no_unit "$count_no_unit" \
+    --argjson triggers "$count_unit" \
+    --arg ben_share "$ben_share" '
+      ($prs | rtrimstr("\n") | split("\n")
+       | map(select(length > 0) | split("\t"))
+       | map({pr:.[0], classification:.[1], title:.[2]})) as $p |
+      {repo:$repo, range:$range, limit:$limit, prs:$p,
+       summary:{listed:$listed, classified:$classified,
+                dropped:{total:$dr_total, rate:$dr_rate, api:$dr_api, empty:$dr_empty},
+                counts:{hub_affected:$hub, beneficiary:$ben, ci_only:$ci, no_unit:$no_unit},
+                triggers_unit:$triggers, beneficiary_share:$ben_share}}
+    ' <<<"$(cat "$rowsfile")"
+  exit 0
+fi
 
 echo ""
 echo "=== Summary ==="

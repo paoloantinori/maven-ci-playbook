@@ -17,6 +17,7 @@
 #   ./assess-dependency-closure.sh <repo-root> [--hub MODULE] [--profile SPEC]
 #                                  [--hub-threshold PCT] [--mvn CMD]
 #                                  [--keep-logs DIR] [--emit-config FILE]
+#                                  [--json]
 #
 # <repo-root>       path to the root of the Maven reactor (must contain pom.xml)
 # --hub MODULE      module directory, relative to repo-root, to treat as the hub
@@ -41,6 +42,12 @@
 #                   be `-`, which puts the config on stdout and moves the report
 #                   to stderr, so `--emit-config - > my.conf` works. See "Config
 #                   emission" below.
+# --json            emit the report's data as JSON on stdout instead of the
+#                   human report, for callers that parse the output. Same
+#                   fields, same numbers, same source of truth (the parsed tree
+#                   and reactor lists). The --emit-config path is unaffected:
+#                   --json emits the report data, --emit-config emits the
+#                   config file, and the two never share stdout.
 #
 # Output, in four parts, deliberately NOT collapsed into one list:
 #   1. direct dependencies at compile-family scope (compile/provided/runtime)
@@ -123,8 +130,9 @@ PROFILE=""
 MVN_CMD=""
 KEEP_LOGS=""
 EMIT_CONFIG=""
+JSON=0
 
-USAGE="Usage: $0 <repo-root> [--hub MODULE] [--profile SPEC] [--hub-threshold PCT] [--mvn CMD] [--keep-logs DIR] [--emit-config FILE]"
+USAGE="Usage: $0 <repo-root> [--hub MODULE] [--profile SPEC] [--hub-threshold PCT] [--mvn CMD] [--keep-logs DIR] [--emit-config FILE] [--json]"
 
 # Under `set -u` a bare "$2" on a flag given without a value dies with a raw
 # "unbound variable" trace and no usage line. Check first so the user gets an
@@ -145,6 +153,7 @@ while [[ $# -gt 0 ]]; do
     --mvn) require_value "$@"; MVN_CMD="$2"; shift 2 ;;
     --keep-logs) require_value "$@"; KEEP_LOGS="$2"; shift 2 ;;
     --emit-config) require_value "$@"; EMIT_CONFIG="$2"; shift 2 ;;
+    --json) JSON=1; shift ;;
     -h|--help) grep '^#' "$0" | sed 's/^#//'; exit 0 ;;
     -*) echo "Unknown argument: $1" >&2; echo "$USAGE" >&2; exit 1 ;;
     *)
@@ -347,19 +356,28 @@ run_mvn "$TREE_LOG" "dependency tree for hub module '$HUB'" \
 
 python3 - "$REPO_ROOT" "$HUB" "$HUB_SOURCE" "${MVN[*]} ${MVN_FLAGS[*]}" \
          "${PROFILE_ARGS[*]}" "$DEFAULT_LOG" "$PROFILE_LOG" "$TREE_LOG" \
-         "$EMIT_CONFIG" <<'PYEOF'
+         "$EMIT_CONFIG" "$JSON" <<'PYEOF'
+import json
+import os
 import re
 import sys
 
 (repo_root, hub, hub_source, mvn_desc, profile_args,
- default_log, profile_log, tree_log, emit_config) = sys.argv[1:10]
+ default_log, profile_log, tree_log, emit_config, json_flag) = sys.argv[1:11]
+emit_json = (json_flag == '1')
 
 # The report is evidence and is never suppressed. When the config is going to
 # stdout it moves to stderr instead, so that `--emit-config - > my.conf` yields a
 # config file and not a config file with a report stapled to the top of it.
+# --json suppresses the human report entirely (to /dev/null, not stderr): the
+# contract is that --json emits ONLY JSON on stdout and nothing on stderr, so
+# the report cannot be relocated there. The JSON itself is written to
+# REAL_STDOUT at the end, from the same structures the report would have walked.
 REAL_STDOUT = sys.stdout
 if emit_config == '-':
     sys.stdout = sys.stderr
+elif emit_json:
+    sys.stdout = open(os.devnull, 'w')
 
 BANNER = re.compile(r'^\[INFO\] -+< (\S+) >-+$')
 BUILDING = re.compile(r'^\[INFO\] Building .*\[(\d+)/(\d+)\]\s*$')
@@ -686,6 +704,57 @@ print("Reactor modules OUTSIDE the hub's closure (%d of %d). This is the whole p
 print("a module-level skip technique can ever help on; Measurement 3 tells you how often")
 print("real PRs actually land in it:")
 table([(all_paths.get(g, '?'), g) for g in outside], ('MODULE PATH', 'ARTIFACT'))
+
+# --- JSON emission ------------------------------------------------------
+# --json emits the same data the human report above renders from, for callers
+# that parse the output (the assessment skill's agents). It shares the report's
+# source of truth (the parsed tree and reactor lists) and is built with
+# json.dumps from the Python structures the report just walked, so the two
+# outputs cannot disagree on a number. The --emit-config path is independent:
+# --json emits the report data, --emit-config emits the config file, and when
+# both are given the JSON is the stdout artifact and the config goes to its file
+# (or to stderr when FILE is `-`).
+if emit_json:
+    def member_path(ga):
+        return all_paths.get(ga, ga)
+
+    doc = {
+        'hub_module': hub,
+        'hub_ga': hub_ga,
+        'default_reactor_modules': default_count,
+        'closure_size': closure,
+        'direct_compile': [
+            {'path': member_path(g), 'artifact': g.split(':')[1], 'scope': direct_scope[g]}
+            for g in direct_compile
+        ],
+        'direct_test': [
+            {'path': member_path(g), 'artifact': g.split(':')[1], 'scope': 'test'}
+            for g in direct_test
+        ],
+        'transitive': [
+            {'hops': min_depth[g], 'path': member_path(g),
+             'artifact': g.split(':')[1], 'scope': direct_scope[g],
+             'path_from_hub': ' -> '.join(min_path[g])}
+            for g in transitive
+        ],
+        'closure_fraction_of_default_reactor': {
+            'members': in_default, 'total': default_count,
+            'percent': ('%.1f' % (100.0 * in_default / default_count
+                                  if default_count else 0.0)),
+        },
+        'third_party_artifacts': len(third_party),
+        'truncated': bool(truncated),
+    }
+    if profile_count is not None:
+        doc['profile_reactor_modules'] = profile_count
+        doc['closure_fraction_of_profile_reactor'] = {
+            'members': closure, 'total': profile_count,
+            'percent': ('%.1f' % (100.0 * closure / profile_count
+                                  if profile_count else 0.0)),
+        }
+    REAL_STDOUT.write(json.dumps(doc))
+    REAL_STDOUT.write('\n')
+    sys.exit(0 if not truncated else 2)
 
 # --- Config emission ----------------------------------------------------
 # Turns the closure printed above into an assess-pr-mix.sh config. The shell

@@ -30,6 +30,14 @@
 #   ./assess-job-timings.sh --repo OWNER/NAME --workflow NAME --run RUN_ID
 #   ./assess-job-timings.sh --repo OWNER/NAME --workflow NAME --runs N [--branch BRANCH]
 #
+# --json          emit the table's data as JSON on stdout instead of the human
+#                 table, for callers that parse the output. Same fields, same
+#                 numbers, same source of truth. Multi-run emits {mode, runs_asked,
+#                 runs_sampled, jobs:[{name,n,mean,min,max,stddev}]} with durations
+#                 in seconds (numbers, not the XmYYs the table renders). Single-run
+#                 emits {mode, run_id, jobs:[{name,duration,conclusion}]}. When
+#                 --json is set only the JSON is printed on stdout.
+#
 # Optional: set GH_RUNS_CACHE_DIR to reuse per-run job data across invocations
 # (a completed run's jobs are immutable), and GH_RUNS_MAX_LIST to change how far
 # back the scan will widen its listing window. See tools/lib/gh-runs.sh.
@@ -49,6 +57,7 @@ WORKFLOW=""
 RUN_ID=""
 RUNS=""
 BRANCH=""
+JSON=0
 
 # Under `set -u` a bare "$2" on a flag given without a value dies with a raw
 # "unbound variable" trace and no usage line. Check first so the user gets an
@@ -67,6 +76,7 @@ while [[ $# -gt 0 ]]; do
     --run) require_value "$@"; RUN_ID="$2"; shift 2 ;;
     --runs) require_value "$@"; RUNS="$2"; shift 2 ;;
     --branch) require_value "$@"; BRANCH="$2"; shift 2 ;;
+    --json) JSON=1; shift ;;
     -h|--help) grep '^#' "$0" | sed 's/^#//'; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
@@ -96,8 +106,11 @@ fi
 
 # --- Single run mode ---------------------------------------------------
 if [[ -n "$RUN_ID" ]]; then
-  echo "Job durations for run $RUN_ID ($REPO, workflow=$WORKFLOW):"
-  echo ""
+  # The human banner is suppressed under --json so stdout carries only JSON.
+  if [[ "$JSON" == 0 ]]; then
+    echo "Job durations for run $RUN_ID ($REPO, workflow=$WORKFLOW):"
+    echo ""
+  fi
 
   # The Python program below is a quoted heredoc, so bash performs no expansion
   # on it and every value arrives through sys.argv. That also means the program
@@ -106,11 +119,13 @@ if [[ -n "$RUN_ID" ]]; then
   trap 'rm -f "$tmpfile"' EXIT
   gh_runs_job_rows "$REPO" timings "$RUN_ID" >"$tmpfile"
 
-  python3 - "$tmpfile" <<'PY'
+  python3 - "$tmpfile" "$JSON" "$RUN_ID" <<'PY'
 import sys
 from datetime import datetime
 
 path = sys.argv[1]
+json_mode = sys.argv[2] == '1'
+run_id = sys.argv[3]
 
 rows = []
 with open(path) as f:
@@ -136,6 +151,17 @@ if not rows:
     sys.exit(1)
 
 rows.sort(key=lambda r: -r[1])
+
+if json_mode:
+    import json
+    out = {
+        'mode': 'single',
+        'run_id': run_id,
+        'jobs': [{'name': n, 'duration': d, 'conclusion': c} for n, d, c in rows],
+    }
+    print(json.dumps(out))
+    sys.exit(0)
+
 print(f'{"JOB":<45} {"DURATION":>10} {"CONCLUSION":>12}')
 print('-' * 70)
 for name, d, conclusion in rows:
@@ -150,8 +176,15 @@ PY
 fi
 
 # --- Multi-run mode ------------------------------------------------------
-echo "Scanning for the $RUNS most recent completed runs of workflow '$WORKFLOW' in $REPO..."
-echo ""
+# The human banner and scope block are suppressed under --json so stdout carries
+# only JSON. The error paths below (no completed runs, no usable timestamps) are
+# not suppressed: they print to stderr and exit 1 in both modes, because a
+# caller checking exit status must not see JSON-shaped success for a run that
+# collected no data.
+if [[ "$JSON" == 0 ]]; then
+  echo "Scanning for the $RUNS most recent completed runs of workflow '$WORKFLOW' in $REPO..."
+  echo ""
+fi
 
 gh_runs_collect "$REPO" "$WORKFLOW" "$RUNS" "$BRANCH"
 
@@ -160,8 +193,10 @@ if (( GH_RUNS_SAMPLED == 0 )); then
   exit 1
 fi
 
-gh_runs_print_scope "$RUNS"
-echo ""
+if [[ "$JSON" == 0 ]]; then
+  gh_runs_print_scope "$RUNS"
+  echo ""
+fi
 
 tmpfile=$(mktemp)
 trap 'rm -f "$tmpfile"' EXIT
@@ -173,7 +208,11 @@ if [[ ! -s "$tmpfile" ]]; then
   exit 1
 fi
 
-python3 - "$tmpfile" <<'PY'
+# The JSON flag, the asked-for run count, and the actually-sampled count reach
+# the Python program through sys.argv (the heredoc is quoted, so no bash
+# expansion). The program computes the stats once and feeds both the JSON and
+# the human table from the same values, so the two outputs cannot disagree.
+python3 - "$tmpfile" "$JSON" "$RUNS" "$GH_RUNS_SAMPLED" <<'PY'
 import sys
 from collections import defaultdict
 from datetime import datetime
@@ -195,18 +234,44 @@ with open(sys.argv[1]) as f:
             continue
         durations[name].append(d)
 
+json_mode = sys.argv[2] == '1'
+runs_asked = int(sys.argv[3])
+runs_sampled = int(sys.argv[4])
+
 def fmt(secs):
     m, s = divmod(int(round(secs)), 60)
     return f'{m}m{s:02d}s'
 
-print(f'{"JOB":<45} {"N":>4} {"MEAN":>9} {"MIN":>9} {"MAX":>9} {"STDDEV":>9}')
-print('-' * 90)
-for name in sorted(durations, key=lambda n: -sum(durations[n]) / len(durations[n])):
+# The stats are computed once, here, and feed both the JSON object and the human
+# table below. A drift between the two is therefore impossible: they read the
+# same mean/min/max/stddev/n from this loop.
+order = sorted(durations, key=lambda n: -sum(durations[n]) / len(durations[n]))
+stats = []
+for name in order:
     vals = durations[name]
     n = len(vals)
     mean = sum(vals) / n
     stddev = (sum((v - mean) ** 2 for v in vals) / n) ** 0.5
-    print(f'{name[:45]:<45} {n:>4} {fmt(mean):>9} {fmt(min(vals)):>9} {fmt(max(vals)):>9} {fmt(stddev):>9}')
+    stats.append((name, n, mean, min(vals), max(vals), stddev))
+
+if json_mode:
+    import json
+    out = {
+        'mode': 'multi',
+        'runs_asked': runs_asked,
+        'runs_sampled': runs_sampled,
+        'jobs': [
+            {'name': n, 'n': cnt, 'mean': mean, 'min': mn, 'max': mx, 'stddev': std}
+            for n, cnt, mean, mn, mx, std in stats
+        ],
+    }
+    print(json.dumps(out))
+    sys.exit(0)
+
+print(f'{"JOB":<45} {"N":>4} {"MEAN":>9} {"MIN":>9} {"MAX":>9} {"STDDEV":>9}')
+print('-' * 90)
+for name, n, mean, mn, mx, stddev in stats:
+    print(f'{name[:45]:<45} {n:>4} {fmt(mean):>9} {fmt(mn):>9} {fmt(mx):>9} {fmt(stddev):>9}')
 
 print()
 print('A job whose stddev is a large fraction of its mean is not safe to judge from a single')

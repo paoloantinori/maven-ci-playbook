@@ -40,7 +40,18 @@
 # Usage:
 #   ./assess-experiment-accuracy.sh --repo OWNER/NAME --workflow NAME \
 #       --control-pattern REGEX --shadow-pattern REGEX \
-#       [--runs N] [--branch BRANCH]
+#       [--runs N] [--branch BRANCH] [--json]
+#
+# --json          emit the aggregate's data as JSON on stdout instead of the
+#                 human table, for callers that parse the output. Same fields,
+#                 same numbers, same source of truth: {runs_sampled,
+#                 runs_with_pairs, runs_skipped, total_pairs, match,
+#                 false_negative, noise, false_negative_rate_pct,
+#                 noise_rate_pct, warnings:[...]}. The rates are percentages
+#                 (0.0-100.0) matching the table's "%", or null when there are
+#                 no pairs (the table's "rates undefined" branch). Emitted with
+#                 python3's json.dumps -- this tool is python-embedded, so jq is
+#                 not shelled out to for emission.
 #
 # Patterns are Python regex (not glob), matched as a leading prefix of the job
 # name; the remainder is the join key. Escape regex metacharacters in the label:
@@ -75,6 +86,7 @@ CONTROL_PATTERN=""
 SHADOW_PATTERN=""
 RUNS=20
 BRANCH=""
+JSON=0
 
 # Under `set -u` a bare "$2" on a flag given without a value dies with a raw
 # "unbound variable" trace and no usage line. Check first so the user gets an
@@ -94,13 +106,14 @@ while [[ $# -gt 0 ]]; do
     --shadow-pattern) require_value "$@"; SHADOW_PATTERN="$2"; shift 2 ;;
     --runs) require_value "$@"; RUNS="$2"; shift 2 ;;
     --branch) require_value "$@"; BRANCH="$2"; shift 2 ;;
+    --json) JSON=1; shift ;;
     -h|--help) grep '^#' "$0" | sed 's/^#//'; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
 
 if [[ -z "$REPO" || -z "$WORKFLOW" || -z "$CONTROL_PATTERN" || -z "$SHADOW_PATTERN" ]]; then
-  echo "Usage: $0 --repo OWNER/NAME --workflow NAME --control-pattern REGEX --shadow-pattern REGEX [--runs N] [--branch BRANCH]" >&2
+  echo "Usage: $0 --repo OWNER/NAME --workflow NAME --control-pattern REGEX --shadow-pattern REGEX [--runs N] [--branch BRANCH] [--json]" >&2
   exit 1
 fi
 
@@ -112,10 +125,17 @@ if ! [[ "$RUNS" =~ ^[0-9]+$ ]] || [[ "$RUNS" -lt 1 ]]; then
 fi
 
 # --- Sample run ids (completed: success or failure) -----------------------
-echo "Scanning for the $RUNS most recent completed runs of workflow '$WORKFLOW' in $REPO..."
-echo "  control pattern: $CONTROL_PATTERN"
-echo "  shadow pattern:  $SHADOW_PATTERN"
-echo ""
+# The scan-progress banners and the per-run table are human output: --json emits
+# only the aggregate as JSON on stdout, so they are suppressed in that mode. The
+# genuine-failure echoes below (no runs, no job data) go to stderr and exit
+# non-zero in both modes, since a data-collection failure is not a successfully
+# computed empty result.
+if [[ "$JSON" == "0" ]]; then
+  echo "Scanning for the $RUNS most recent completed runs of workflow '$WORKFLOW' in $REPO..."
+  echo "  control pattern: $CONTROL_PATTERN"
+  echo "  shadow pattern:  $SHADOW_PATTERN"
+  echo ""
+fi
 
 gh_runs_collect "$REPO" "$WORKFLOW" "$RUNS" "$BRANCH"
 
@@ -124,8 +144,10 @@ if (( GH_RUNS_SAMPLED == 0 )); then
   exit 1
 fi
 
-gh_runs_print_scope "$RUNS"
-echo ""
+if [[ "$JSON" == "0" ]]; then
+  gh_runs_print_scope "$RUNS"
+  echo ""
+fi
 
 # One TSV row per job: run_id <TAB> name <TAB> conclusion
 tmpfile=$(mktemp)
@@ -142,13 +164,17 @@ fi
 # is passed as an explicit arg. The sampled run ids are passed too, so python can
 # count runs whose jobs matched neither pattern (or where gh failed) as
 # "skipped (no pairs)" even though they never appear as a key in control/shadow.
-python3 - "$tmpfile" "$CONTROL_PATTERN" "$SHADOW_PATTERN" "${GH_RUNS_IDS[*]}" "$GH_RUNS_SAMPLED" <<'PY'
+# $JSON is passed as a final arg so python can emit json.dumps instead of the
+# human table; the heredoc is quoted so it cannot expand inside.
+python3 - "$tmpfile" "$CONTROL_PATTERN" "$SHADOW_PATTERN" "${GH_RUNS_IDS[*]}" "$GH_RUNS_SAMPLED" "$JSON" <<'PY'
+import json
 import re
 import sys
 from collections import defaultdict
 
-path, ctrl_pat, shdw_pat, all_run_ids, runs_sampled = sys.argv[1:6]
+path, ctrl_pat, shdw_pat, all_run_ids, runs_sampled, json_mode = sys.argv[1:7]
 runs_sampled = int(runs_sampled)
+json_mode = json_mode == "1"
 run_universe = all_run_ids.split()
 ctrl_re = re.compile(ctrl_pat)
 shdw_re = re.compile(shdw_pat)
@@ -229,14 +255,15 @@ with open(path) as f:
         elif key not in bucket[run_id]:
             bucket[run_id][key] = conclusion
 
-if warnings:
+if warnings and not json_mode:
     print(f"(! {len(warnings)} invariant warning(s) -- counts below exclude the affected pairs)")
     for w in warnings:
         print(f"  - {w}")
     print()
 
-print(f'{"RUN":<12} {"PAIRS":>6} {"MATCH":>7} {"FALSE_NEG":>10} {"NOISE":>7}')
-print("-" * 48)
+if not json_mode:
+    print(f'{"RUN":<12} {"PAIRS":>6} {"MATCH":>7} {"FALSE_NEG":>10} {"NOISE":>7}')
+    print("-" * 48)
 
 tot_match = 0
 tot_false_neg = 0
@@ -282,14 +309,44 @@ for run_id in run_universe:
     npairs = match + false_neg + noise
     if npairs == 0:
         runs_skipped += 1
-        print(f'{run_id:<12} {"0":>6}   (no control/shadow pairs detected)')
+        if not json_mode:
+            print(f'{run_id:<12} {"0":>6}   (no control/shadow pairs detected)')
         continue
     runs_with_pairs += 1
     tot_match += match
     tot_false_neg += false_neg
     tot_noise += noise
     tot_pairs += npairs
-    print(f'{run_id:<12} {npairs:>6} {match:>7} {false_neg:>10} {noise:>7}')
+    if not json_mode:
+        print(f'{run_id:<12} {npairs:>6} {match:>7} {false_neg:>10} {noise:>7}')
+
+# --json emits the aggregate's data, for callers that parse the output (the
+# assessment skill's agents). It shares the loop's accumulated totals and the
+# same rate formula the human aggregate prints, so the two outputs cannot
+# disagree on a number. Built with json.dumps natively -- this tool is already
+# python-embedded, so jq is not shelled out to for emission. The rates are
+# percentages (0.0-100.0) matching the table's "%", or null when tot_pairs is 0,
+# mirroring the human "rates undefined" branch below.
+if json_mode:
+    if tot_pairs > 0:
+        fn_rate = round(tot_false_neg * 100.0 / tot_pairs, 1)
+        noise_rate = round(tot_noise * 100.0 / tot_pairs, 1)
+    else:
+        fn_rate = None
+        noise_rate = None
+    print(json.dumps({
+        "runs_sampled": runs_sampled,
+        "runs_with_pairs": runs_with_pairs,
+        "runs_skipped": runs_skipped,
+        "total_pairs": tot_pairs,
+        "match": tot_match,
+        "false_negative": tot_false_neg,
+        "noise": tot_noise,
+        "false_negative_rate_pct": fn_rate,
+        "noise_rate_pct": noise_rate,
+        "warnings": warnings,
+    }))
+    sys.exit(0)
 
 print("")
 print("=== Aggregate ===")
