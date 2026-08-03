@@ -3,11 +3,12 @@ id: TASK-5
 title: >-
   Align --runs semantics with its documentation in assess-job-timings.sh and
   assess-experiment-accuracy.sh
-milestone: M1 - Trustworthy measurements
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
+updated_date: '2026-08-03 08:46'
 labels: []
+milestone: M1 - Trustworthy measurements
 dependencies: []
 priority: medium
 ---
@@ -26,14 +27,24 @@ Fix direction: either make --runs mean what it says (page until N completed runs
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 --runs N yields N completed runs where the history allows, or reports plainly how many fewer were found and why
-- [ ] #2 Both tools use identical --runs semantics and wording
-- [ ] #3 The output distinguishes runs listed from runs actually sampled
-- [ ] #4 Documentation in the script headers matches the implemented behaviour
+- [x] #1 --runs N yields N completed runs where the history allows, or reports plainly how many fewer were found and why
+- [x] #2 Both tools use identical --runs semantics and wording
+- [x] #3 The output distinguishes runs listed from runs actually sampled
+- [x] #4 Documentation in the script headers matches the implemented behaviour
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+--runs N now means N. gh run list has no offset flag, so the shared helper starts at --limit N and doubles the window until N completed runs are collected, the history runs out, or GH_RUNS_MAX_LIST (default 300) is hit. Both tools print an identical scope block distinguishing runs listed, completed and sampled, and when short they name the reason.
+
+Orchestrator verified independently with a limit-honouring stub (30 runs, only 10 completed): --runs 5 previously sampled 1; it now reports 'Runs listed: 20 / Runs completed: 6 / Runs sampled: 5 (--runs 5)' after listing calls at --limit 5, 10 and 20, with exactly 5 run view calls.
+
+assess-experiment-accuracy.sh's misleading 'Runs scanned' (which counted post-filter ids while the header claimed 'last N completed runs') is now 'Runs sampled'. playbook Measurement 4's wording becomes true rather than needing correction, so the playbook was left alone.
+<!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
+- [x] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->

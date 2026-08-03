@@ -48,8 +48,26 @@
 # 'Unit Tests \(Scalpel\) /' (the parens escaped), not 'Unit Tests (Scalpel) /'.
 # The patterns should match disjoint sets of jobs; overlap is detected and warned.
 #
-# Requires: gh, jq, python3
+# --runs N (default 20) means N completed (success or failure) runs, not the N
+# most recent runs of any status: the scan widens its listing window until it
+# has N of them (see tools/lib/gh-runs.sh, shared with assess-job-timings.sh so
+# both tools sample identically). When the history cannot supply N, the listed,
+# completed and sampled counts are all printed rather than the sample quietly
+# shrinking, since "zero false negatives" is a claim about N.
+#
+# Optional: set GH_RUNS_CACHE_DIR to reuse per-run job data across invocations
+# (a completed run's jobs are immutable), and GH_RUNS_MAX_LIST to change how far
+# back the scan will widen its listing window. See tools/lib/gh-runs.sh.
+#
+# Requires: gh, python3
 set -euo pipefail
+
+# Sourced relative to this script, not to the caller's working directory, so a
+# fresh checkout runs as-is with no install step and no PATH assumptions.
+TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/gh-runs.sh
+# shellcheck disable=SC1091  # resolved with `shellcheck -x`; harmless without it
+source "$TOOLS_DIR/lib/gh-runs.sh"
 
 REPO=""
 WORKFLOW=""
@@ -58,14 +76,24 @@ SHADOW_PATTERN=""
 RUNS=20
 BRANCH=""
 
+# Under `set -u` a bare "$2" on a flag given without a value dies with a raw
+# "unbound variable" trace and no usage line. Check first so the user gets an
+# actionable error instead of a shell diagnostic.
+require_value() {
+  if [[ -z "${2:-}" ]]; then
+    echo "Error: $1 requires a value." >&2
+    exit 1
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --repo) REPO="$2"; shift 2 ;;
-    --workflow) WORKFLOW="$2"; shift 2 ;;
-    --control-pattern) CONTROL_PATTERN="$2"; shift 2 ;;
-    --shadow-pattern) SHADOW_PATTERN="$2"; shift 2 ;;
-    --runs) RUNS="$2"; shift 2 ;;
-    --branch) BRANCH="$2"; shift 2 ;;
+    --repo) require_value "$@"; REPO="$2"; shift 2 ;;
+    --workflow) require_value "$@"; WORKFLOW="$2"; shift 2 ;;
+    --control-pattern) require_value "$@"; CONTROL_PATTERN="$2"; shift 2 ;;
+    --shadow-pattern) require_value "$@"; SHADOW_PATTERN="$2"; shift 2 ;;
+    --runs) require_value "$@"; RUNS="$2"; shift 2 ;;
+    --branch) require_value "$@"; BRANCH="$2"; shift 2 ;;
     -h|--help) grep '^#' "$0" | sed 's/^#//'; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
@@ -76,52 +104,51 @@ if [[ -z "$REPO" || -z "$WORKFLOW" || -z "$CONTROL_PATTERN" || -z "$SHADOW_PATTE
   exit 1
 fi
 
-# --- Fetch run ids (completed: success or failure) -----------------------
-JQ_FILTER='.[] | select(.conclusion == "success" or .conclusion == "failure") | .databaseId'
-if [[ -n "$BRANCH" ]]; then
-  RUN_IDS=$(gh run list --repo "$REPO" --workflow "$WORKFLOW" --branch "$BRANCH" --limit "$RUNS" --json databaseId,conclusion --jq "$JQ_FILTER")
-else
-  RUN_IDS=$(gh run list --repo "$REPO" --workflow "$WORKFLOW" --limit "$RUNS" --json databaseId,conclusion --jq "$JQ_FILTER")
-fi
-
-if [[ -z "$RUN_IDS" ]]; then
-  echo "No completed runs found for workflow '$WORKFLOW'." >&2
+# A non-numeric --runs would otherwise reach the sampling arithmetic and fail
+# there with a much less obvious message.
+if ! [[ "$RUNS" =~ ^[0-9]+$ ]] || [[ "$RUNS" -lt 1 ]]; then
+  echo "Error: --runs must be a positive integer, got: $RUNS" >&2
   exit 1
 fi
 
-echo "Scanning last $RUNS completed runs of workflow '$WORKFLOW' in $REPO..."
+# --- Sample run ids (completed: success or failure) -----------------------
+echo "Scanning for the $RUNS most recent completed runs of workflow '$WORKFLOW' in $REPO..."
 echo "  control pattern: $CONTROL_PATTERN"
 echo "  shadow pattern:  $SHADOW_PATTERN"
+echo ""
+
+gh_runs_collect "$REPO" "$WORKFLOW" "$RUNS" "$BRANCH"
+
+if (( GH_RUNS_SAMPLED == 0 )); then
+  echo "No completed runs found for workflow '$WORKFLOW' ($GH_RUNS_LISTED run(s) listed, none with a success or failure conclusion)." >&2
+  exit 1
+fi
+
+gh_runs_print_scope "$RUNS"
 echo ""
 
 # One TSV row per job: run_id <TAB> name <TAB> conclusion
 tmpfile=$(mktemp)
 trap 'rm -f "$tmpfile"' EXIT
 
-runs_attempted=0
-for run_id in $RUN_IDS; do
-  runs_attempted=$((runs_attempted + 1))
-  gh run view "$run_id" --repo "$REPO" --json jobs \
-    --jq '.jobs[] | [.name, .conclusion] | @tsv' \
-    2>/dev/null | awk -v rid="$run_id" '{print rid "\t" $0}' >> "$tmpfile" || true
-done
+gh_runs_collect_jobs "$REPO" conclusions "$tmpfile"
 
 if [[ ! -s "$tmpfile" ]]; then
-  echo "No job data collected across $runs_attempted runs (gh failures on every run?)." >&2
+  echo "No job data collected across $GH_RUNS_SAMPLED runs (gh failures on every run?)." >&2
   exit 1
 fi
 
-# The quoted heredoc below means $runs_attempted is NOT expanded by bash, so it
-# is passed as an explicit arg. $RUN_IDS is passed too, so python can count runs
-# whose jobs matched neither pattern (or where gh failed) as "skipped (no pairs)"
-# even though they never appear as a key in control/shadow.
-python3 - "$tmpfile" "$CONTROL_PATTERN" "$SHADOW_PATTERN" "$RUN_IDS" "$runs_attempted" <<'PY'
+# The quoted heredoc below means $GH_RUNS_SAMPLED is NOT expanded by bash, so it
+# is passed as an explicit arg. The sampled run ids are passed too, so python can
+# count runs whose jobs matched neither pattern (or where gh failed) as
+# "skipped (no pairs)" even though they never appear as a key in control/shadow.
+python3 - "$tmpfile" "$CONTROL_PATTERN" "$SHADOW_PATTERN" "${GH_RUNS_IDS[*]}" "$GH_RUNS_SAMPLED" <<'PY'
 import re
 import sys
 from collections import defaultdict
 
-path, ctrl_pat, shdw_pat, all_run_ids, runs_attempted = sys.argv[1:6]
-runs_attempted = int(runs_attempted)
+path, ctrl_pat, shdw_pat, all_run_ids, runs_sampled = sys.argv[1:6]
+runs_sampled = int(runs_sampled)
 run_universe = all_run_ids.split()
 ctrl_re = re.compile(ctrl_pat)
 shdw_re = re.compile(shdw_pat)
@@ -220,7 +247,7 @@ runs_skipped = 0
 
 # Iterate over the full universe of run ids the bash loop touched, not just
 # the ones that produced a matching job. A run whose jobs all matched neither
-# pattern (or where gh failed) still counts as "scanned" and "skipped (no
+# pattern (or where gh failed) still counts as "sampled" and "skipped (no
 # pairs)". gh run list returns each databaseId once, so no dedup is needed.
 for run_id in run_universe:
     # Pair control and shadow jobs that reduced to the same key within this run.
@@ -266,7 +293,7 @@ for run_id in run_universe:
 
 print("")
 print("=== Aggregate ===")
-print(f"Runs scanned:         {runs_attempted}")
+print(f"Runs sampled:         {runs_sampled}")
 print(f"  with pairs:         {runs_with_pairs}")
 print(f"  skipped (no pairs): {runs_skipped}")
 print(f"Total pairs:          {tot_pairs}")

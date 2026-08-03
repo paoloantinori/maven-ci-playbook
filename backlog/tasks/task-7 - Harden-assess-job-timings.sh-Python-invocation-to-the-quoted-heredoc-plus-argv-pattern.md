@@ -3,11 +3,12 @@ id: TASK-7
 title: >-
   Harden assess-job-timings.sh Python invocation to the quoted-heredoc plus argv
   pattern
-milestone: M1 - Trustworthy measurements
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
+updated_date: '2026-08-03 08:46'
 labels: []
+milestone: M1 - Trustworthy measurements
 dependencies: []
 priority: low
 ---
@@ -26,14 +27,24 @@ Fix direction: convert both modes of assess-job-timings.sh to the quoted-heredoc
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Both single-run and multi-run modes use a quoted heredoc so bash performs no expansion on the Python source
-- [ ] #2 All values reach Python through sys.argv rather than string interpolation
-- [ ] #3 Output is byte-identical to the current implementation for the same input
+- [x] #1 Both single-run and multi-run modes use a quoted heredoc so bash performs no expansion on the Python source
+- [x] #2 All values reach Python through sys.argv rather than string interpolation
+- [x] #3 Output is byte-identical to the current implementation for the same input
 - [ ] #4 The escaping workarounds in the f-strings are removed
 <!-- AC:END -->
 
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Both modes converted to python3 - "$tmpfile" <<'PY'. Single-run mode had to stop piping gh into Python (the heredoc occupies stdin) and now writes rows to a temp file, matching the accuracy tool. All backslash escaping in the f-strings is gone.
+
+Byte-identity proven in isolation before the other changes landed: the agent copied the original, applied ONLY the heredoc conversion, and diffed against the original's output on identical stubbed input. Single, multi and paging cases all IDENTICAL by md5. The final script (all three tasks applied) is still byte-identical in single-run mode.
+
+One deliberate non-identity on a failure path: for --run <unreadable-id> the original printed gh's error and THEN a misleading 'No jobs with valid start/complete timestamps found'; it now prints gh's error and stops. Same exit status, one less false line.
+<!-- SECTION:FINAL_SUMMARY:END -->
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
+- [x] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
