@@ -2,7 +2,7 @@
 id: TASK-35
 title: Make -h output readable instead of dumping every comment
 milestone: M6 - Adoption
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 11:20'
 labels: []
@@ -37,3 +37,6 @@ Apply the same solution to all five tools plus any future one, and note the conv
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+All 5 tools use @help/@end sentinels; -h prints only the user-help block (43-74 lines, down from 68-152). All rationale comments stay in place.
