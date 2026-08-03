@@ -8,11 +8,15 @@
 # ceiling no matter how precise the change-detection is: that module's tests
 # still run on most PRs that touch its (often large) dependency closure.
 #
-# Usage: ./assess-test-weight.sh <repo-root> [--hub-threshold PCT]
+# Usage: ./assess-test-weight.sh <repo-root> [--hub-threshold PCT] [--json]
 #
 # <repo-root>     path to the root of the Maven reactor (must contain pom.xml)
 # --hub-threshold percentage (integer, default 40) above which a module is
 #                 flagged as a "hub" in the summary
+# --json          emit the table's data as JSON on stdout instead of the human
+#                 table, for callers that parse the output. Same fields, same
+#                 numbers, same source of truth: {total, hub_threshold,
+#                 modules:[{name,files,share}], hubs:[{name,share}]}.
 #
 # Output: one row per top-level module directory (a directory immediately
 # under repo-root that contains a pom.xml, OR one level deeper for repos that
@@ -42,6 +46,8 @@ set -euo pipefail
 
 REPO_ROOT=""
 HUB_THRESHOLD=40
+JSON=0
+USAGE="Usage: $0 <repo-root> [--hub-threshold PCT] [--json]"
 
 # Under `set -u` a bare "$2" on a flag given without a value dies with a raw
 # "unbound variable" trace and no usage line. Check first so the user gets an
@@ -49,7 +55,7 @@ HUB_THRESHOLD=40
 require_value() {
   if [[ -z "${2:-}" ]]; then
     echo "Error: $1 requires a value." >&2
-    echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+    echo "$USAGE" >&2
     exit 1
   fi
 }
@@ -60,6 +66,10 @@ while [[ $# -gt 0 ]]; do
       require_value "$@"
       HUB_THRESHOLD="$2"
       shift 2
+      ;;
+    --json)
+      JSON=1
+      shift
       ;;
     -h|--help)
       grep '^#' "$0" | sed 's/^#//'
@@ -73,13 +83,13 @@ while [[ $# -gt 0 ]]; do
     # to stop, reached through the flag name rather than the flag value.
     -*)
       echo "Error: unknown option: $1" >&2
-      echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+      echo "$USAGE" >&2
       exit 1
       ;;
     *)
       if [[ -n "$REPO_ROOT" ]]; then
         echo "Error: unexpected extra argument: $1" >&2
-        echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+        echo "$USAGE" >&2
         exit 1
       fi
       REPO_ROOT="$1"
@@ -89,7 +99,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$REPO_ROOT" ]]; then
-  echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+  echo "$USAGE" >&2
   exit 1
 fi
 
@@ -233,6 +243,28 @@ total=$(LC_ALL=C awk -F'\t' '{sum+=$2} END{print sum+0}' "$tmpfile")
 if [[ "$total" -eq 0 ]]; then
   echo "No test files found under $REPO_ROOT. Check the layout assumptions in this script's header." >&2
   exit 1
+fi
+
+# --json emits the same data the human table renders from, for callers that
+# parse the output (the assessment skill's agents). It shares the table's source
+# of truth ($tmpfile, sorted descending) and the same per-row share computation,
+# so the two outputs cannot disagree on a number. Built with jq from TSV rather
+# than hand-assembled, so module names containing quotes or backslashes are
+# escaped correctly rather than producing invalid JSON.
+if [[ "$JSON" == "1" ]]; then
+  # name<TAB>files<TAB>share, share computed by the same awk the table uses.
+  mapfile -t json_rows < <(sort -t $'\t' -k2 -nr "$tmpfile" | while IFS=$'\t' read -r name count; do
+    pct=$(LC_ALL=C awk -v c="$count" -v t="$total" 'BEGIN { printf "%.1f", (t>0) ? (c*100.0/t) : 0 }')
+    printf '%s\t%s\t%s\n' "$name" "$count" "$pct"
+  done)
+  jq -n -c --argjson total "$total" --argjson thr "$HUB_THRESHOLD" \
+    --rawfile mods /dev/stdin '
+      ($mods | rtrimstr("\n") | split("\n") | map(split("\t")) |
+       map({name:.[0], files:(.[1]|tonumber), share:.[2]})) as $m |
+      {total:$total, hub_threshold:$thr, modules:$m,
+       hubs:($m | map(select((.share|tonumber) > $thr)) | map({name, share}))}
+    ' <<<"$(printf '%s\n' "${json_rows[@]}")"
+  exit 0
 fi
 
 echo "Module test-file distribution for: $REPO_ROOT"
