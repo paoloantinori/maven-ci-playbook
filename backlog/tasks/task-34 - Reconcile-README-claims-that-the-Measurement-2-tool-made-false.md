@@ -1,11 +1,12 @@
 ---
 id: TASK-34
 title: Reconcile README claims that the Measurement 2 tool made false
-milestone: M6 - Adoption
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 11:20'
+updated_date: '2026-08-03 12:25'
 labels: []
+milestone: M6 - Adoption
 dependencies: []
 priority: high
 ---
@@ -37,3 +38,6 @@ While in the file, verify every remaining factual claim against the actual repo 
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+Landed in commits 6fc0f5b + 671e678. README Quickstart, Structure tree (five tools + lib), and tool-count self-contradiction all reconciled and rechecked against the repo.

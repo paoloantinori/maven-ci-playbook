@@ -1,10 +1,10 @@
 ---
 id: TASK-30
 title: Give the no-em-dash CI check an exemption mechanism
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 08:42'
-updated_date: '2026-08-03 11:10'
+updated_date: '2026-08-03 12:25'
 labels: []
 milestone: M5 - Supply chain and repo hygiene
 dependencies: []
@@ -38,3 +38,6 @@ Whatever is chosen, the check must still catch a stray em-dash in ordinary prose
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+Landed in commit 671e678. check-em-dash.sh accepts a per-line HTML-comment exemption marker (named in tests/cases/checks-em-dash-exemption.sh); a marker that exempts nothing is itself an error. Covered by that same case.

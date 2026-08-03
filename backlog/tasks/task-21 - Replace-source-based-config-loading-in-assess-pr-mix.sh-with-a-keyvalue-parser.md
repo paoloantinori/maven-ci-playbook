@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
-updated_date: '2026-08-03 11:21'
+updated_date: '2026-08-03 11:54'
 labels: []
 milestone: M5 - Supply chain and repo hygiene
 dependencies: []
@@ -30,7 +30,7 @@ Fix direction: parse KEY='value' lines directly, accepting only the three known 
 - [x] #1 The config file is parsed, not executed
 - [x] #2 Only the three known keys are accepted, and an unrecognised key is an error rather than being silently ignored
 - [x] #3 Existing config files in the documented format continue to work unchanged
-- [ ] #4 A test asserts that a config containing a shell command does not execute it
+- [x] #4 A test asserts that a config containing a shell command does not execute it
 <!-- AC:END -->
 
 ## Implementation Notes
