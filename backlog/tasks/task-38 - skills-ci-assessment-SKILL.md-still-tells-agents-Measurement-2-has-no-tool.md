@@ -2,7 +2,7 @@
 id: TASK-38
 title: skills/ci-assessment/SKILL.md still tells agents Measurement 2 has no tool
 milestone: M3 - Close the Measurement 2 gap
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 12:46'
 labels: []
@@ -41,3 +41,6 @@ While in the file, check every other tool reference for the same staleness. READ
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+Landed in SKILL.md. Agents B and C now drive assess-dependency-closure.sh and its --emit-config; the backwards "not a canned tool" claim is corrected; a confidence rule distinguishes tool-produced from manual closures.
