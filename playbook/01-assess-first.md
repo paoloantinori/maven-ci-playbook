@@ -22,10 +22,16 @@ module holds a large share of the reactor's tests, that module's tests will keep
 running on most PRs regardless of how precise the *skip* decision is, because most
 PRs will touch something in that module's dependency closure (see Measurement 2).
 
-**How:** `tools/assess-test-weight.sh <repo-root>`. It counts `src/test/**/*.java`
-(and `.kt`) files per top-level module directory, rolling nested layouts
-(`category/module/`) up to the category, and flags any module holding more than a
-configurable threshold (default 40%) of the reactor's total as a **hub**.
+**How:** `tools/assess-test-weight.sh <repo-root> --sensitivity`. It counts
+`src/test/**/*.java` (and `.kt`) files per top-level module directory, rolling
+nested layouts (`category/module/`) up to the category, and flags any module
+holding more than a configurable threshold (default 40%) of the reactor's total as
+a **hub**. That 40% is a heuristic starting point with no derivation behind it,
+and an attempt to ground it against nine public reactors failed to find a break
+there; `--sensitivity` prints the flagged set across a ladder of thresholds so you
+can see whether your verdict is your reactor's or the constant's. Read "Where the
+40% default comes from" at the end of this section before you quote the hub flag
+in a report.
 
 **What it drives:** if a hub exists, don't budget for module-level skipping savings
 on PRs that touch the hub or its closure -- budget instead for sharding strategy
@@ -92,6 +98,102 @@ propagates. `app`'s own count was never wrong: it was 304 files at every stage. 
 304/625. A single missing category in the denominator moved a headline percentage
 without touching the module it described, which is why the fix is a re-derivation
 from the raw counts rather than an edit to the percentage.
+
+### Where the 40% default comes from
+
+It is a heuristic starting point with no derivation behind it. It was not computed
+from a model of PR distributions, it is not attributable to either source
+discussion, and it was never sensitivity-tested before it shipped as this tool's
+default. On the one repository this playbook originally measured it did not
+matter, because `app` at 48.6% clears it comfortably, and that is precisely why it
+went unexamined. It is the sharpest form of this playbook's n=1 problem: one
+project's shape frozen into a default that silently applies to every other
+project.
+
+An attempt to ground it empirically is recorded below. It did not succeed. The
+numbers are published rather than dropped, on the standard `CONTRIBUTING.md` rule
+7 sets: a measurement that refutes your own default is the useful kind.
+
+**The measurement (nine public Maven reactors, 2026-08-03).** Each was
+shallow-cloned outside this repository (`git clone --depth 1 --single-branch`, so
+the commit below is that day's default-branch tip) and measured with
+`tools/assess-test-weight.sh` at its defaults. Every total below was independently
+recomputed with a plain `find` over the whole checkout and matched the tool's
+total exactly, so no test file fell outside a counted module row in any of the
+nine.
+
+| Reactor | Clone commit | Test files | Largest row | Share |
+|---------|--------------|-----------:|-------------|------:|
+| `apache/zookeeper` | `53a78e36` | 443 | `zookeeper-server` | 92.6% |
+| `apache/camel` | `0be1b361` | 13150 | `components` | 68.4% |
+| `quarkusio/quarkus` | `ef217422` | 11534 | `extensions` | 57.2% |
+| `strimzi/strimzi-kafka-operator` | `7c069509` | 399 | `cluster-operator` | 50.9% |
+| `Apicurio/apicurio-registry` | `bc9e4b7c` | 625 | `app` | 48.6% |
+| `infinispan/infinispan` | `69c8c906` | 2996 | `core` | 40.1% |
+| `keycloak/keycloak` | `a3a37df6` | 1887 | `testsuite` | 37.8% |
+| `apache/flink` | `12197ea9` | 5243 | `flink-runtime` | 37.4% |
+| `debezium/debezium` | `c39ebdec` | 1105 | `debezium-connector-jdbc` | 16.8% |
+
+Apicurio Registry is in the table as a ninth data point measured the same way as
+the rest. Its commit is not the `4cc70df7` used earlier in this section, and it
+still reads 304 of 625 at 48.6%, so the worked example above is confirmed at a
+second commit rather than restated from it.
+
+**What the distribution shows: no break at 40, and 40 is the worst available place
+to cut.** Ascending, the nine shares are 16.8, 37.4, 37.8, 40.1, 48.6, 50.9, 57.2,
+68.4 and 92.6. The gaps between consecutive values are 20.6, 0.4, 2.3, 8.5, 2.3,
+6.3, 11.2 and 24.2 points. One wide gap exists in the region where a threshold
+could plausibly sit, the 20.6 points between Debezium at 16.8% and Flink at 37.4%.
+The 40% default sits instead in the tightest cluster in the sample: four of the
+nine reactors (37.4, 37.8, 40.1, 48.6) fall inside a band 11.2 points wide that
+straddles it. A threshold is a cut, and a cut is defensible where the data is
+sparse. This data is at its densest exactly where the cut currently is.
+
+If this sample alone had to choose, it would put the line in the empty band
+between 17% and 37%, which flags eight of the nine reactors and separates only
+Debezium. That is not a better answer. It is a different arbitrary one, drawn from
+n=9, and it would call almost every large Java reactor hub-dominated, which
+empties the flag of information.
+
+**The near-the-line cases are the whole point.** Infinispan's `core` is flagged at
+40.1%, which is 1202 of 2996 test files. It clears the line by 0.12 of a
+percentage point, under four test files out of nearly three thousand. Flink's
+`flink-runtime` (37.4%) and Keycloak's `testsuite` (37.8%) are not flagged, and a
+threshold three points lower, at 37%, would flag both. Three of the nine verdicts
+turn on where the constant is placed to within a few points, and nothing measured
+here justifies placing it anywhere in particular.
+
+**A confound worth naming, because it inflates three of the nine rows.** The tool's
+unit is a top-level row, and for a nested layout that row is a whole category
+directory rolled up (see the counting rule in the script's header). Camel's
+`components` contains 495 POMs, Quarkus's `extensions` contains 921, and
+Keycloak's `testsuite` contains 32. None of those is a hub in this measurement's
+sense. A hub is one module whose dependency closure drags the reactor in behind
+it, and a category of several hundred independent sibling modules is the opposite
+structure, the one module-level skipping exists to exploit. The other six rows are
+single modules with exactly one POM each, checked directly. On those six alone the
+shares are 92.6, 50.9, 48.6, 40.1, 37.4 and 16.8, which has the same shape and the
+same missing gap at 40, so dropping the three category rows does not rescue the
+threshold either. Treat a category row as a question rather than a verdict: re-run
+the tool with that directory as the reactor root to see whether its weight sits in
+one member or spreads across them. Both drill-downs were run and both answer
+"spreads": inside Camel's `components` the largest member is `camel-spring-parent`
+at 968 of 8998 files, 10.8%, and inside Quarkus's `extensions` it is
+`resteasy-reactive` at 1163 of 6597, 17.6%. Neither reactor has a hub at all in
+this measurement's sense, and at the top level the tool called both hub-dominated.
+
+**What to do instead of trusting the default.** Run `tools/assess-test-weight.sh
+<repo-root> --sensitivity`, which prints the flagged set at 25, 30, 35, 40, 45, 50
+and 60 percent, plus your own threshold if you passed one. If the flagged set is
+identical across that ladder, the constant is doing no work and the verdict is
+your reactor's; Debezium (never flagged) and ZooKeeper (flagged at every rung) are
+both in that position. If the set changes, say so in the assessment rather than
+quoting the flag: Infinispan flips between the 40 and 45 rungs, Flink and Keycloak
+between 35 and 40, and for those three "hub" is a statement about the threshold.
+The measurement that survives either way is the raw one, "the largest module holds
+X% of the reactor's test files", and it is Measurements 2 and 3 that actually
+disqualified the technique on Apicurio Registry. Measurement 1 sizes the ceiling.
+It does not set it.
 
 ## Measurement 2: module dependency closure shape, including profile-activated deps
 
@@ -369,10 +471,18 @@ Discussion #8364's "Post-Mortem: CI Regression Jul 20-22" for the full account.
 
 | Measurement | Disqualifies | Qualifies |
 |-------------|--------------|-----------|
-| 1. Test-weight / hub | A dominant hub (>40%) caps module-skip ceiling regardless of technique precision | No hub, or tests spread evenly: module-skip ceiling is higher |
+| 1. Test-weight / hub | A dominant hub caps the module-skip ceiling regardless of technique precision. The >40% default that flags one is a heuristic, not a measured cut | No hub, or tests spread evenly: module-skip ceiling is higher |
 | 2. Dependency closure | Hub's closure covers most of the reactor (test-scope + profile deps counted) | Hub's closure is narrow; many modules are truly independent |
 | 3. PR mix | Beneficiary share (source changes outside closure) is near zero | Beneficiary share is a meaningful, recurring fraction of real PRs |
 | 4. Job timing variance | Any candidate "win" that doesn't clear the multi-run stddev | A delta that consistently clears stddev across N>=3 runs |
+
+Row 1 is the weakest row in this table and it is the only one whose cell turns on
+a constant nobody derived. Nine public reactors measured on 2026-08-03 put no
+distributional break at 40% (see "Where the 40% default comes from"), so run
+`--sensitivity` before letting row 1 carry a decision on its own. Rows 2 and 3
+carry no such constant: they compare a closure against its own reactor and a
+beneficiary share against its own PR sample, and they are what disqualified the
+technique on Apicurio Registry.
 
 If measurements 1-3 all point toward "disqualified," don't run the experiment in
 `playbook/03-experiments.md` at all -- you already have the answer, and the honest

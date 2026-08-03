@@ -8,11 +8,17 @@
 # ceiling no matter how precise the change-detection is: that module's tests
 # still run on most PRs that touch its (often large) dependency closure.
 #
-# Usage: ./assess-test-weight.sh <repo-root> [--hub-threshold PCT]
+# Usage: ./assess-test-weight.sh <repo-root> [--hub-threshold PCT] [--sensitivity]
 #
 # <repo-root>     path to the root of the Maven reactor (must contain pom.xml)
-# --hub-threshold percentage (integer, default 40) above which a module is
-#                 flagged as a "hub" in the summary
+# --hub-threshold percentage (default 40) above which a module is flagged as a
+#                 "hub" in the summary. 40 is a heuristic starting point, not a
+#                 derived or measured constant: see "Where the 40% default comes
+#                 from" in playbook/01-assess-first.md, which publishes the
+#                 nine-reactor distribution that failed to ground it.
+# --sensitivity   also print the flagged set at a ladder of other thresholds, so
+#                 a reactor sitting near the line can see that its verdict is
+#                 the constant's rather than its own.
 #
 # Output: one row per top-level module directory (a directory immediately
 # under repo-root that contains a pom.xml, OR one level deeper for repos that
@@ -42,6 +48,8 @@ set -euo pipefail
 
 REPO_ROOT=""
 HUB_THRESHOLD=40
+SENSITIVITY=0
+USAGE="Usage: $0 <repo-root> [--hub-threshold PCT] [--sensitivity]"
 
 # Under `set -u` a bare "$2" on a flag given without a value dies with a raw
 # "unbound variable" trace and no usage line. Check first so the user gets an
@@ -49,7 +57,7 @@ HUB_THRESHOLD=40
 require_value() {
   if [[ -z "${2:-}" ]]; then
     echo "Error: $1 requires a value." >&2
-    echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+    echo "$USAGE" >&2
     exit 1
   fi
 }
@@ -60,6 +68,10 @@ while [[ $# -gt 0 ]]; do
       require_value "$@"
       HUB_THRESHOLD="$2"
       shift 2
+      ;;
+    --sensitivity)
+      SENSITIVITY=1
+      shift
       ;;
     -h|--help)
       grep '^#' "$0" | sed 's/^#//'
@@ -73,13 +85,13 @@ while [[ $# -gt 0 ]]; do
     # to stop, reached through the flag name rather than the flag value.
     -*)
       echo "Error: unknown option: $1" >&2
-      echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+      echo "$USAGE" >&2
       exit 1
       ;;
     *)
       if [[ -n "$REPO_ROOT" ]]; then
         echo "Error: unexpected extra argument: $1" >&2
-        echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+        echo "$USAGE" >&2
         exit 1
       fi
       REPO_ROOT="$1"
@@ -89,7 +101,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$REPO_ROOT" ]]; then
-  echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+  echo "$USAGE" >&2
   exit 1
 fi
 
@@ -265,3 +277,40 @@ sort -t $'\t' -k2 -nr "$tmpfile" | while IFS=$'\t' read -r name count; do
     echo "  touches $name's dependency closure still runs most of the reactor's tests."
   fi
 done
+
+# Opt-in rather than always-on, because the goldens under tests/fixtures/maven
+# pin this tool's stdout byte for byte and every reactor sits somewhere on this
+# ladder. The reason it exists at all: 40 is a heuristic, and the measured
+# distribution behind it (nine public reactors, published under "Where the 40%
+# default comes from" in playbook/01-assess-first.md) has no gap anywhere near
+# 40 to justify a cut there. Infinispan is the worked case, flagged at 40.1%
+# (1202 of 2996 test files), clearing the line by 0.12 of a percentage point,
+# under four test files out of nearly three thousand. A verdict that moves
+# across this ladder is the constant's verdict, not the reactor's, and the
+# report that quotes it should say so.
+if [[ "$SENSITIVITY" == "1" ]]; then
+  echo ""
+  echo "=== Threshold sensitivity ==="
+  echo "The ${HUB_THRESHOLD}% line is a heuristic starting point, not a derived or measured"
+  echo "constant. If the flagged set below changes across this ladder, your hub verdict"
+  echo "was decided by the threshold and not by your reactor's shape. See"
+  echo "playbook/01-assess-first.md, Measurement 1."
+  echo ""
+  printf "%-11s %s\n" "THRESHOLD" "FLAGGED AS HUB"
+  printf '%s\n' "------------------------------------------------------------"
+  # The active threshold joins the fixed ladder so a non-default run still sees
+  # its own row in place. LC_ALL=C on the sort for the same reason it is pinned
+  # on every awk here: a fractional threshold sorts by a locale-dependent
+  # decimal separator otherwise.
+  while read -r thr; do
+    flagged=""
+    while IFS=$'\t' read -r name count; do
+      pct=$(LC_ALL=C awk -v c="$count" -v t="$total" 'BEGIN { printf "%.1f", (t>0) ? (c*100.0/t) : 0 }')
+      over=$(LC_ALL=C awk -v p="$pct" -v h="$thr" 'BEGIN { print (p+0 > h+0) ? "1" : "0" }')
+      if [[ "$over" == "1" ]]; then
+        flagged="${flagged:+$flagged, }$name (${pct}%)"
+      fi
+    done < <(sort -t $'\t' -k2 -nr "$tmpfile")
+    printf "%-11s %s\n" "${thr}%" "${flagged:-(none)}"
+  done < <(printf '%s\n' 25 30 35 40 45 50 60 "$HUB_THRESHOLD" | LC_ALL=C sort -g -u)
+fi
