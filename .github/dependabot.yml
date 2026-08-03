@@ -1,0 +1,16 @@
+version: 2
+
+updates:
+  # The CI workflow pins every action to a full commit SHA, which is the right
+  # posture but does not update itself: without this file the pin ages silently
+  # and security fixes in the action never arrive. Dependabot rewrites the SHA
+  # and the trailing version comment together.
+  #
+  # Monthly, not weekly: this repository has a low change rate and a single
+  # pinned action, so a weekly cadence would produce noise rather than signal.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    commit-message:
+      prefix: "chore(ci)"

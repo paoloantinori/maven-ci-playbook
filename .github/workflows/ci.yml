@@ -24,6 +24,11 @@ jobs:
 
       - name: Shellcheck
         run: |
+          # Deliberately not version-pinned. See CONTRIBUTING.md,
+          # "Linting and CI", for the decision and what would reverse it.
+          # Printing the version first makes a runner-image upgrade an
+          # attributable change in the findings rather than a silent one.
+          shellcheck --version
           shellcheck -S warning tools/*.sh
 
       - name: No em-dash in prose
