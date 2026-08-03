@@ -8,11 +8,17 @@
 # ceiling no matter how precise the change-detection is: that module's tests
 # still run on most PRs that touch its (often large) dependency closure.
 #
-# Usage: ./assess-test-weight.sh <repo-root> [--hub-threshold PCT]
+# Usage: ./assess-test-weight.sh <repo-root> [--hub-threshold PCT] [--sensitivity]
 #
 # <repo-root>     path to the root of the Maven reactor (must contain pom.xml)
-# --hub-threshold percentage (integer, default 40) above which a module is
-#                 flagged as a "hub" in the summary
+# --hub-threshold percentage (default 40) above which a module is flagged as a
+#                 "hub" in the summary. 40 is a heuristic starting point, not a
+#                 derived or measured constant: see "Where the 40% default comes
+#                 from" in playbook/01-assess-first.md, which publishes the
+#                 nine-reactor distribution that failed to ground it.
+# --sensitivity   also print the flagged set at a ladder of other thresholds, so
+#                 a reactor sitting near the line can see that its verdict is
+#                 the constant's rather than its own.
 #
 # Output: one row per top-level module directory (a directory immediately
 # under repo-root that contains a pom.xml, OR one level deeper for repos that
@@ -42,6 +48,8 @@ set -euo pipefail
 
 REPO_ROOT=""
 HUB_THRESHOLD=40
+SENSITIVITY=0
+USAGE="Usage: $0 <repo-root> [--hub-threshold PCT] [--sensitivity]"
 
 # Under `set -u` a bare "$2" on a flag given without a value dies with a raw
 # "unbound variable" trace and no usage line. Check first so the user gets an
@@ -49,7 +57,7 @@ HUB_THRESHOLD=40
 require_value() {
   if [[ -z "${2:-}" ]]; then
     echo "Error: $1 requires a value." >&2
-    echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+    echo "$USAGE" >&2
     exit 1
   fi
 }
@@ -60,6 +68,10 @@ while [[ $# -gt 0 ]]; do
       require_value "$@"
       HUB_THRESHOLD="$2"
       shift 2
+      ;;
+    --sensitivity)
+      SENSITIVITY=1
+      shift
       ;;
     -h|--help)
       grep '^#' "$0" | sed 's/^#//'
@@ -73,13 +85,13 @@ while [[ $# -gt 0 ]]; do
     # to stop, reached through the flag name rather than the flag value.
     -*)
       echo "Error: unknown option: $1" >&2
-      echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+      echo "$USAGE" >&2
       exit 1
       ;;
     *)
       if [[ -n "$REPO_ROOT" ]]; then
         echo "Error: unexpected extra argument: $1" >&2
-        echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+        echo "$USAGE" >&2
         exit 1
       fi
       REPO_ROOT="$1"
@@ -89,7 +101,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$REPO_ROOT" ]]; then
-  echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+  echo "$USAGE" >&2
   exit 1
 fi
 
@@ -158,6 +170,81 @@ count_test_files() {
   else
     printf '%s\n' "$out" | wc -l
   fi
+}
+
+# A count's share of the total, as one decimal place. Every percentage in this
+# tool goes through here so the LC_ALL=C pin has one home: the hub percentage is
+# formatted here and re-parsed by awk for the threshold comparison, so the two
+# ends must agree on the decimal separator, and a comma-decimal locale would
+# otherwise flip a near-the-line verdict (see test-weight-numeric-locale.sh).
+pct_of() {
+  LC_ALL=C awk -v c="$1" -v t="$2" 'BEGIN { printf "%.1f", (t>0) ? (c*100.0/t) : 0 }'
+}
+
+# Count pom.xml files at or beneath a directory. A single module has exactly one
+# pom (its own, or the one nested pom of a pure-category dir that rolls up a
+# single member); an aggregate has many. This is the discriminator the hub loop
+# uses to tell a summed row (a category over many modules) from a real module,
+# and it works for BOTH classification branches: the pom-bearing branch (own pom
+# plus nested poms) and the pure-category branch (nested poms only). The count
+# goes through find unconditionally, without a -mindepth guard: a top-level dir
+# that has its own pom.xml AND nested pOMs is exactly the Camel components/ shape
+# the false-hub bug was measured on, and it must read as an aggregate here.
+aggregate_pom_count() {
+  local dir="$1"
+  # This count feeds a diagnostic (the AGGREGATE verdict), not the load-bearing
+  # denominator, so an unreadable subtree under-counts silently here rather than
+  # failing the run: 2>/dev/null silences find's message and find exits 0 on a
+  # partial walk, so a short count returns. That is the opposite policy from
+  # count_test_files, which fails loudly because a short count there skews every
+  # SHARE. The largest_member helper below uses the same silent policy for the
+  # same reason.
+  find "$dir" -name pom.xml -type f 2>/dev/null | wc -l
+}
+
+# The descendant pom-bearing directory under an aggregate dir whose own src/test
+# holds the most test files. Used to report the largest member alongside the
+# rolled-up share, so a maintainer can see whether a real module-level hub hides
+# inside the sum. A "member" is a STRICT descendant pom-bearing directory -- the
+# aggregate dir's own pom.xml (when it has one, the Camel components/ shape) is
+# excluded, otherwise the aggregate itself would always win as its own largest
+# member and the diagnostic would describe the sum, not a module. Each member's
+# files are counted NON-recursively: a member is counted as a leaf module (its
+# own src/test only), matching how a single module row is counted. Members that
+# are themselves multi-module directories are not re-rolled here, which matches
+# the leaf-module shape of every reactor this has been measured against (Camel
+# components/*, Quarkus extensions/*/*). Ties resolve to the first member found
+# in find's traversal order, which is acceptable: every tied member has the same
+# share, and the diagnostic's point is that NO single member clears the
+# threshold, not which one is named.
+#
+# Echoes "<rel-path>\t<count>": the largest member's path relative to the
+# aggregate dir and its raw test-file count. The member MODULE count for the
+# "across N modules" line is not returned here; the caller derives it from the
+# pom count it already holds, since tracking it inside this function would
+# duplicate work the caller has done.
+largest_member() {
+  local agg="$1" pom best_path="" best_count=-1 rel count
+  while IFS= read -r pom; do
+    local mdir
+    mdir="$(dirname "$pom")"
+    # Skip the aggregate dir's own pom: a member is a strict descendant.
+    [[ "$mdir" == "$agg" ]] && continue
+    # Non-recursive count (no -maxdepth flag needed: src/test is direct child
+    # scope in the leaf shape, and a deeper find would re-roll nested members).
+    # The find expression matches count_test_files' shape: target/ pruned,
+    # *.java/*.kt under src/test. A member with zero readable test files counts
+    # as 0 rather than failing the run.
+    count=$(find "$mdir" -path '*/target/*' -prune -o -type f \( -name '*.java' -o -name '*.kt' \) -path '*/src/test/*' -print 2>/dev/null | wc -l)
+    if [[ "$count" -gt "$best_count" ]]; then
+      best_count="$count"
+      # Path relative to the aggregate dir, so the diagnostic reads "comp-b"
+      # or "foo/alpha" rather than an absolute or repo-rooted path.
+      rel="${mdir#"$agg"/}"
+      best_path="$rel"
+    fi
+  done < <(find "$agg" -name pom.xml -type f 2>/dev/null)
+  printf '%s\t%s\n' "$best_path" "$best_count"
 }
 
 # The reactor root's own tests, if it is a module and not a pure aggregator.
@@ -250,18 +337,101 @@ printf '%s\n' "------------------------------------------------------------"
 # from HUB to not-a-hub against a 33.2 threshold, at exit 0. Pinning the numeric
 # locale makes the format independent of the environment the tool is run in.
 sort -t $'\t' -k2 -nr "$tmpfile" | while IFS=$'\t' read -r name count; do
-  pct=$(LC_ALL=C awk -v c="$count" -v t="$total" 'BEGIN { printf "%.1f", (t>0) ? (c*100.0/t) : 0 }')
+  pct=$(pct_of "$count" "$total")
   printf "%-30s %8s %7s%%\n" "$name" "$count" "$pct"
 done
 
 echo ""
 echo "=== Hub detection (threshold: ${HUB_THRESHOLD}%) ==="
+# A flagged top-level row can be either a real single module or a rolled-up
+# category (a directory spanning many modules, counted recursively). The hub
+# verdict -- "module-level skipping has a low ceiling" -- describes a single
+# module's dependency closure, so emitting it for a sum describes something that
+# does not exist and runs in the expensive direction: it tells a maintainer the
+# ceiling is low when it may be high. Detect the aggregate shape here and emit a
+# qualified AGGREGATE verdict plus the largest single member instead. The
+# discriminator is pom count: a single module has exactly one pom.xml at/beneath
+# it; an aggregate has many. This works for both classification branches (the
+# pom-bearing branch counts its own pom plus nested, the pure-category branch
+# counts nested only). The "<root>" row is the reactor root's own scoped
+# src/test and is never a category, so it is never reclassified here.
 sort -t $'\t' -k2 -nr "$tmpfile" | while IFS=$'\t' read -r name count; do
-  pct=$(LC_ALL=C awk -v c="$count" -v t="$total" 'BEGIN { printf "%.1f", (t>0) ? (c*100.0/t) : 0 }')
+  pct=$(pct_of "$count" "$total")
   over=$(LC_ALL=C awk -v p="$pct" -v h="$HUB_THRESHOLD" 'BEGIN { print (p+0 > h+0) ? "1" : "0" }')
-  if [[ "$over" == "1" ]]; then
-    echo "HUB: $name holds ${pct}% of test files (> ${HUB_THRESHOLD}% threshold)."
-    echo "  Module-level affected-module detection has a low ceiling: any PR that"
-    echo "  touches $name's dependency closure still runs most of the reactor's tests."
+  [[ "$over" == "1" ]] || continue
+  if [[ "$name" != "<root>" ]]; then
+    top_dir="$REPO_ROOT/$name"
+    pom_count=$(aggregate_pom_count "$top_dir")
+    if [[ "$pom_count" -gt 1 ]]; then
+      # Largest member: its own test-file count and its share of the reactor
+      # total. largest_member returns "<rel-path>\t<count>" for the largest
+      # strict-descendant member. The member MODULE count for the "across N
+      # modules" line is derived from pom_count, which the caller already has:
+      # it is pom_count minus one when the aggregate has its own pom (the
+      # Camel components/ shape), else pom_count as-is (the pure-category
+      # shape), because pom_count includes the aggregate's own pom in the
+      # first case but not the second.
+      IFS=$'\t' read -r member_path member_count <<< "$(largest_member "$top_dir")"
+      if [[ -f "$top_dir/pom.xml" ]]; then
+        member_n=$((pom_count - 1))
+      else
+        member_n="$pom_count"
+      fi
+      member_pct=$(pct_of "$member_count" "$total")
+      echo "AGGREGATE: $name holds ${pct}% of test files across ${member_n} modules (> ${HUB_THRESHOLD}% threshold)."
+      echo "  $name is a rolled-up category, not a single module, so this share is a SUM."
+      echo "  largest member: ${member_path} holds ${member_pct}% (${member_count} of ${total} files)."
+      echo "  No hub verdict is drawn: module-level skipping may still have a high ceiling here."
+      continue
+    fi
   fi
+  echo "HUB: $name holds ${pct}% of test files (> ${HUB_THRESHOLD}% threshold)."
+  echo "  Module-level affected-module detection has a low ceiling: any PR that"
+  echo "  touches $name's dependency closure still runs most of the reactor's tests."
 done
+
+# Opt-in rather than always-on, because the goldens under tests/fixtures/maven
+# pin this tool's stdout byte for byte and every reactor sits somewhere on this
+# ladder. The reason it exists at all: 40 is a heuristic, and the measured
+# distribution behind it (nine public reactors, published under "Where the 40%
+# default comes from" in playbook/01-assess-first.md) has no gap anywhere near
+# 40 to justify a cut there. Infinispan is the worked case, flagged at 40.1%
+# (1202 of 2996 test files), clearing the line by 0.12 of a percentage point,
+# under four test files out of nearly three thousand. A verdict that moves
+# across this ladder is the constant's verdict, not the reactor's, and the
+# report that quotes it should say so.
+if [[ "$SENSITIVITY" == "1" ]]; then
+  echo ""
+  echo "=== Threshold sensitivity ==="
+  echo "The ${HUB_THRESHOLD}% line is a heuristic starting point, not a derived or measured"
+  echo "constant. If the flagged set below changes across this ladder, your hub verdict"
+  echo "was decided by the threshold and not by your reactor's shape. See"
+  echo "playbook/01-assess-first.md, Measurement 1."
+  echo ""
+  printf "%-11s %s\n" "THRESHOLD" "FLAGGED AS HUB"
+  printf '%s\n' "------------------------------------------------------------"
+  # The active threshold joins the fixed ladder so a non-default run still sees
+  # its own row in place. LC_ALL=C on the sort for the same reason it is pinned
+  # on every awk here: a fractional threshold sorts by a locale-dependent
+  # decimal separator otherwise.
+  while read -r thr; do
+    flagged=""
+    while IFS=$'\t' read -r name count; do
+      pct=$(pct_of "$count" "$total")
+      over=$(LC_ALL=C awk -v p="$pct" -v h="$thr" 'BEGIN { print (p+0 > h+0) ? "1" : "0" }')
+      if [[ "$over" == "1" ]]; then
+        # Label an aggregate so the ladder does not re-introduce the false-hub
+        # reading silently: a reactor whose flagged set moves because a summed
+        # row clears a lower threshold is still a sum, not a module hub. The
+        # discriminator matches the hub loop above (pom count > 1, "<root>" is
+        # never a category).
+        label="$name"
+        if [[ "$name" != "<root>" ]] && [[ "$(aggregate_pom_count "$REPO_ROOT/$name")" -gt 1 ]]; then
+          label="$name (aggregate)"
+        fi
+        flagged="${flagged:+$flagged, }$label (${pct}%)"
+      fi
+    done < <(sort -t $'\t' -k2 -nr "$tmpfile")
+    printf "%-11s %s\n" "${thr}%" "${flagged:-(none)}"
+  done < <(printf '%s\n' 25 30 35 40 45 50 60 "$HUB_THRESHOLD" | LC_ALL=C sort -g -u)
+fi

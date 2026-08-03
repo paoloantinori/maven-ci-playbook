@@ -96,7 +96,11 @@
 #
 # Exit codes:
 #   0  the closure is complete
-#   1  refused: bad arguments, no hub, or the reactor does not build
+#   1  refused: bad arguments, no hub, the reactor does not build, a Maven log
+#      this tool cannot parse, or (with --emit-config) a closure the folding rule
+#      cannot turn into a sound alternation. The last case is the only one that
+#      prints the report first, so exit 1 does not by itself mean stdout is empty;
+#      what it always means is that no answer here may be consumed.
 #   2  the report printed but the tree is truncated. Maven prints "The POM for
 #      X is missing" and carries on at exit 0, and everything below X is then
 #      absent from the tree. The closure is a LOWER BOUND in that case, so the
@@ -251,7 +255,14 @@ else
     printf '%s\n' "$weight_out" >&2
     exit 1
   fi
-  mapfile -t hubs < <(printf '%s\n' "$weight_out" | sed -n 's/^HUB: \([^ ]*\) holds.*/\1/p')
+  # The name is captured up to the fixed " holds N% of test files" tail, not as a
+  # run of non-space characters. A module directory may contain spaces
+  # (tests/fixtures/maven/odd-names carries one deliberately), and a
+  # space-stopping capture does not merely truncate such a name: the pattern
+  # stops matching the line at all, so the hub disappears and this tool reports
+  # "flagged no hub", which is the opposite of what Measurement 1 said.
+  mapfile -t hubs < <(printf '%s\n' "$weight_out" |
+    sed -n 's/^HUB: \(.*\) holds [0-9.]*% of test files.*/\1/p')
   if [[ ${#hubs[@]} -eq 0 ]]; then
     echo "Error: assess-test-weight.sh flagged no hub at threshold ${HUB_THRESHOLD}%." >&2
     echo "That is itself a Measurement 1 result (tests are spread, no dominant module)." >&2
@@ -264,6 +275,14 @@ else
     exit 1
   fi
   HUB="${hubs[0]}"
+  # "<root>" is assess-test-weight.sh's sentinel for the reactor root's own
+  # module, not a directory name; it says so in that tool's header. Maven spells
+  # the same module ".", and taking the sentinel literally sends a reader chasing
+  # a "hub module directory not found: <root>" error for a perfectly good
+  # Measurement 1 result.
+  if [[ "$HUB" == "<root>" ]]; then
+    HUB="."
+  fi
   HUB_SOURCE="assess-test-weight.sh (threshold ${HUB_THRESHOLD}%)"
 fi
 
@@ -457,11 +476,31 @@ def parse_reactor(lines, label):
 
 def parse_tree(lines, hub_ga):
     """Return [(depth, ga, scope, [path of artifactIds])] for the hub's tree."""
+    # The section header carries only the artifactId, and artifactIds are NOT
+    # unique across a reactor: two modules under different groupIds may both be
+    # called 'app', and -am puts the upstream one's section first. Taking the
+    # first header match then parses the wrong module's tree and reports a
+    # confident, correctly formatted, wrong closure at exit 0. So a candidate is
+    # accepted only once its root coordinate line matches the hub's full
+    # groupId:artifactId.
     start = None
     for i, line in enumerate(lines):
         m = TREE_HEADER.match(line)
-        if m and m.group(1) == hub_ga.split(':')[1]:
-            start = i + 1
+        if not m or m.group(1) != hub_ga.split(':')[1]:
+            continue
+        for probe in lines[i + 1:]:
+            if SECTION_END.match(probe):
+                break
+            if not probe.startswith('[INFO] '):
+                continue
+            coord = probe[len('[INFO] '):].strip()
+            if coord.count(':') < 3:
+                continue
+            parts = coord.split(':')
+            if parts[0] + ':' + parts[1] == hub_ga:
+                start = i + 1
+            break
+        if start is not None:
             break
     if start is None:
         die("no dependency:tree section for '%s' in the tree log." % hub_ga)
@@ -754,17 +793,27 @@ def build_patterns(members, outside_paths, module_paths):
             note = ''
             if prefix in outside_paths:
                 note = ('%s is itself a reactor module outside the closure, and an ancestor '
-                        'of every member below it. Folded in deliberately: it can only be an '
-                        'aggregator/parent POM, and a change to it reaches those members.'
-                        % prefix)
+                        'of every member below it. Folded in deliberately: a change to its '
+                        'POM reaches those members. The fold also matches every OTHER file '
+                        '%s owns, which is harmless for the packaging-pom aggregator this '
+                        'usually is, but marks PRs touching only its own sources '
+                        'HUB_AFFECTED if it has any. Check whether it does.'
+                        % (prefix, prefix))
             patterns.append((dir_pattern(prefix), covered, note))
             return
-        if prefix in module_paths and any(below_dir(prefix, p) for p in members):
+        # `prefix in members` is a separate reason to emit, not a refinement of
+        # "has members below it". A closure member that holds one non-member
+        # module below it and no member below it satisfies neither the fold above
+        # nor the ancestor test, and would otherwise leave the reactor with no
+        # pattern for a module that is in the closure: verify_patterns then
+        # refuses the whole config, on a reactor that is perfectly legal.
+        if prefix in module_paths and (prefix in members
+                                       or any(below_dir(prefix, p) for p in members)):
             if prefix in members:
                 note = ('%s is a closure member that is ALSO an ancestor of modules outside '
                         'the closure, so only its POM can be matched without over-matching '
                         'them. Files it owns outside pom.xml are not covered; check whether '
-                        'it has any.' % prefix)
+                        'it has any.' % (prefix or '.'))
                 own = [prefix]
             else:
                 note = ('not a closure member. Its POM is the parent of the %d member(s) '
@@ -849,6 +898,17 @@ if emit_config:
     module_paths = sorted({norm(all_paths.get(g, g)) for g in all_reactor_gas} | set(members))
 
     for path in list(members) + outside_paths:
+        # Maven prints an ABSOLUTE '  from' path for a <module> that resolves
+        # outside the execution root ('<module>../sibling</module>' is legal), so
+        # the module path is then not repo-relative and no path filter can
+        # describe it. Caught here because build_patterns walks path components
+        # from '' downwards and an absolute path yields '' as its own first
+        # component, which recurses until Python's stack limit and exits on a
+        # traceback rather than a diagnosis.
+        if path.startswith('/') or path.split('/')[0] == '..':
+            die("module path '%s' is not inside the reactor root, so no repo-relative\n"
+                "       pattern can describe it. Maven prints an absolute path for a\n"
+                "       <module> that lives outside the root. Refusing to emit a config." % path)
         if "'" in path:
             die("module path %r contains a single quote, which cannot be written into a\n"
                 "       single-quoted config value. Refusing to emit a config." % path)

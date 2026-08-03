@@ -1,10 +1,10 @@
 ---
 id: TASK-18
 title: Add a CI check for cross-document number consistency
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
-updated_date: '2026-08-03 07:59'
+updated_date: '2026-08-03 12:25'
 labels: []
 milestone: M4 - Evidence breadth
 dependencies:
@@ -37,3 +37,6 @@ Keep it deliberately dumb. A grep-based check that fails loudly on a mismatch is
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+Landed in commit 671e678. shared-figures.conf is the single source of truth and tests/checks/check-shared-figures.sh (a CI lint step) asserts every document agrees; 11 figures, 56 occurrences, 7 documents all agree today.

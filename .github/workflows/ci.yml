@@ -62,11 +62,33 @@ jobs:
           printf 'checking %d files\n' "${#files[@]}"
           shellcheck -x "${files[@]}"
 
+      # These three are repository invariants rather than tool regressions, so
+      # they live in tests/checks/ and run here rather than inside
+      # ./tests/run-tests.sh. Each one is proved to fail against the tree it
+      # exists to catch by a case in tests/cases/, which the test job runs.
+
+      # Was an inline grep with no exemption, which meant no document could
+      # quote the character it bans: CONTRIBUTING.md had to name U+2014 by code
+      # point. The rule is unchanged; a line carrying the literal marker
+      # `<!-- allow-em-dash -->` is now exempt, and a marker that exempts
+      # nothing is an error. See tests/cases/checks-em-dash-exemption.sh.
       - name: No em-dash in prose
-        run: |
-          if grep -rP '\x{2014}' --include='*.md' .; then
-            echo 'em-dash found in prose' >&2; exit 1
-          fi
+        run: ./tests/checks/check-em-dash.sh
+
+      # Cross-document number consistency. shared-figures.conf declares each
+      # shared figure once, with its value, source and measurement date; this
+      # asserts every document agrees. It catches the 49.4%-versus-48.6% and
+      # 615-versus-625 drift that b5fde86 had to correct by hand.
+      - name: Shared figures agree with the manifest
+        run: ./tests/checks/check-shared-figures.sh
+
+      # Every awk in tools/ must be LC_ALL=C-pinned, because the hub percentage
+      # is formatted by one awk and re-parsed by another. This runs everywhere,
+      # including on a runner whose awk cannot reproduce the locale defect at
+      # all; tests/cases/test-weight-numeric-locale.sh covers the effect where
+      # the mechanism is available. Neither replaces the other.
+      - name: awk invocations in tools/ are locale-pinned
+        run: ./tests/checks/check-awk-locale-pinning.sh
 
   test:
     name: Tool regression tests
@@ -79,6 +101,34 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # tests/cases/test-weight-numeric-locale.sh reproduces a defect that only
+      # appears under a comma-decimal locale, and it needs BOTH a locale that
+      # has one and an awk that honours it. The runner image ships mawk, which
+      # ignores LC_NUMERIC entirely, and no de_DE locale is generated, so the
+      # case used to skip here and the fix it guards was covered on developer
+      # machines only. gawk honours LC_NUMERIC in POSIX mode; installing it also
+      # repoints /usr/bin/awk through update-alternatives, which is deliberate:
+      # the whole suite then runs against the same awk a contributor has.
+      - name: Install gawk and a comma-decimal locale
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gawk locales
+          sudo locale-gen de_DE.UTF-8
+
+      # Asserted, not assumed. If a future runner image or package change breaks
+      # either half, this step says so in one line, where the alternative is the
+      # suite quietly going back to reporting a skip as part of a green tick.
+      - name: Verify the runner can reproduce a comma decimal
+        run: |
+          awk --version | head -1
+          printed="$(LC_ALL=de_DE.UTF-8 POSIXLY_CORRECT=1 awk 'BEGIN { printf "%.1f", 33.3 }')"
+          printf 'awk printed %s under LC_ALL=de_DE.UTF-8 POSIXLY_CORRECT=1\n' "$printed"
+          if [[ "$printed" != "33,3" ]]; then
+            echo 'this runner cannot reproduce the numeric-locale defect, so' >&2
+            echo 'tests/cases/test-weight-numeric-locale.sh would skip here.' >&2
+            exit 1
+          fi
+
       # The suite depends on bash, jq and python3 and nothing else. Printing
       # them makes a runner-image upgrade an attributable change the same way
       # the shellcheck version does.
@@ -88,5 +138,40 @@ jobs:
           jq --version
           python3 --version
 
+      # shell: bash rather than the default, for pipefail: without it the tee
+      # would mask a failing suite.
       - name: Run the regression suite
-        run: ./tests/run-tests.sh
+        shell: bash
+        run: ./tests/run-tests.sh | tee "$RUNNER_TEMP/suite.log"
+
+      # A skipped case is not a passing one, and "14 passed, 1 skipped" scrolled
+      # past in a log is how a case that stopped running anywhere keeps looking
+      # like coverage. Any skip is named in the run summary and raised as an
+      # annotation, so it is visible without opening the log. if: always() so a
+      # failing suite still reports what it skipped.
+      - name: Report skipped cases in the run summary
+        if: always()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/suite.log"
+          if [[ ! -f "$log" ]]; then
+            echo 'the suite produced no log' >&2
+            exit 0
+          fi
+          mapfile -t skips < <(sed -n 's/^SKIP //p' "$log")
+          if (( ${#skips[@]} == 0 )); then
+            printf '## Regression suite\n\nNo skipped cases: every case ran on this runner.\n' \
+              >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            printf '## Regression suite: %d skipped case(s)\n\n' "${#skips[@]}"
+            printf 'A skipped case ran nothing and proves nothing. Each one below is\n'
+            printf 'unguarded on this runner until the reason it skipped is removed.\n\n'
+            for s in "${skips[@]}"; do
+              printf -- '- `%s`\n' "$s"
+            done
+          } >>"$GITHUB_STEP_SUMMARY"
+          for s in "${skips[@]}"; do
+            printf '::warning title=Skipped test case::%s did not run on this runner\n' "$s"
+          done

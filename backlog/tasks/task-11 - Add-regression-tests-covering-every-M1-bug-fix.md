@@ -1,10 +1,10 @@
 ---
 id: TASK-11
 title: Add regression tests covering every M1 bug fix
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
-updated_date: '2026-08-03 11:00'
+updated_date: '2026-08-03 11:54'
 labels: []
 milestone: M2 - Test harness
 dependencies:
@@ -35,14 +35,26 @@ Use a dependency-free runner (a plain bash script with a small assert helper, or
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One test exists per M1 finding and asserts on output content, not just exit status
-- [ ] #2 Each test is demonstrated to fail against the pre-fix implementation before the fix lands
-- [ ] #3 The currently-correct behaviours (target exclusion, spaces in names, .kt counting) are locked in
-- [ ] #4 The runner adds no new dependency, or the added dependency is justified in the task notes
+- [x] #1 One test exists per M1 finding and asserts on output content, not just exit status
+- [x] #2 Each test is demonstrated to fail against the pre-fix implementation before the fix lands
+- [x] #3 The currently-correct behaviours (target exclusion, spaces in names, .kt counting) are locked in
+- [x] #4 The runner adds no new dependency, or the added dependency is justified in the task notes
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+15 regression cases in tests/cases/, one per defect, each asserting on output content rather than exit status alone.
+
+The load-bearing part is that each was demonstrated to FAIL against its pre-fix tree via a TOOLS_DIR override, not merely to pass today: 759e221^ fails 4 cases, 0c7231c^ fails 6, 987d589^ fails the --runs case, and the pre-parser tree fails the config-injection case. Against 0c7231c^ the ONLY failing golden is root-tests while target-noise, odd-names and kotlin pass, which is the evidence distinguishing a test that guards a fix from one that locks in already-correct behaviour.
+
+Also satisfies TASK-21's acceptance criterion 4, which its own agent could not (it was barred from tests/): pr-mix-config-not-executed.sh asserts a config containing a shell command exits 1, creates no canary file, and names the offending line.
+
+Suite is dependency-free (bash, jq, python3, all already required).
+<!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
+- [x] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->

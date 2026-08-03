@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reactor whose 'extensions' dir is a PURE category directory (no pom.xml of
+     its own) spanning nested modules two levels deep (extensions/foo/mod,
+     extensions/bar/mod): the Quarkus extensions/ shape. The tool's category
+     branch rolls the nested modules into one row, so its count is a SUM. Same
+     false-hub defect as the pom-bearing aggregate, reached through the other
+     branch. TASK-39. -->
+<project><modelVersion>4.0.0</modelVersion>
+<groupId>com.example</groupId><artifactId>aggregate-category-root</artifactId><version>1</version>
+<packaging>pom</packaging>
+<modules><module>extensions</module><module>core</module></modules>
+</project>

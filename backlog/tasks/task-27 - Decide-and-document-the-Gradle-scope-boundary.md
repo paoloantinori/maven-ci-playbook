@@ -1,10 +1,10 @@
 ---
 id: TASK-27
 title: Decide and document the Gradle scope boundary
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
-updated_date: '2026-08-03 08:13'
+updated_date: '2026-08-03 12:25'
 labels: []
 milestone: M6 - Adoption
 dependencies: []
@@ -40,3 +40,6 @@ Recommend option 2. Whichever is chosen, the point is that the scope boundary sh
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+Landed in commit 6fc0f5b. playbook/02-techniques.md now states the ecosystem scope explicitly: 44 projects surveyed, figures measured on one Maven project, instruments Maven-specific, applicability conditions ecosystem-neutral.

@@ -1,11 +1,12 @@
 ---
 id: TASK-33
 title: Independent code review of tools/assess-dependency-closure.sh
-milestone: M3 - Close the Measurement 2 gap
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 08:47'
+updated_date: '2026-08-03 12:25'
 labels: []
+milestone: M3 - Close the Measurement 2 gap
 dependencies: []
 priority: medium
 ---
@@ -40,3 +41,6 @@ Verify empirically against the checkout at /home/pantinor/data/repo/work/apicuri
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+Landed in commit 1687dca. Four wrong-answer paths fixed: space-in-name hub capture, <root> sentinel, duplicate-artifactId tree-section disambiguation, repo-external module path recursion.

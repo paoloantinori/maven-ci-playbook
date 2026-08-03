@@ -84,40 +84,65 @@ the output to say.
 
 **Agent A -- test-weight and hub detection:**
 ```bash
-./tools/assess-test-weight.sh <target-repo-root>
+./tools/assess-test-weight.sh <target-repo-root> --sensitivity
 ```
-Return the full table, the flagged hub (if any) and its percentage, and the total
-test-file count. If the tool's category-detection undercounts or drops a directory
-silently (a directory with member `pom.xml` files nested more than one level down,
-or any `set -o pipefail` interaction with a piped `grep -q` inside the tool -- see
+Return the full table, the flagged hub (if any) and its percentage, the total
+test-file count, and the whole threshold-sensitivity ladder. If the tool's
+category-detection undercounts or drops a directory silently (a directory with
+member `pom.xml` files nested more than one level down, or any `set -o pipefail`
+interaction with a piped `grep -q` inside the tool -- see
 `playbook/01-assess-first.md`'s tooling note on exactly this class of bug), flag it;
 don't silently trust a total that looks suspiciously round or a module list that's
 missing an expected category.
 
+Two things about the hub flag that this agent must report rather than resolve.
+First, **the 40% threshold is a heuristic with no derivation behind it.** Nine
+public reactors measured on 2026-08-03 found no distributional break at 40 (see
+`playbook/01-assess-first.md`, "Where the 40% default comes from"). If the flagged
+set changes anywhere across the `--sensitivity` ladder, say so explicitly and
+report the raw share as the finding ("the largest row holds X%") instead of
+reporting "hub" as a fact about the repo. Second, **a flagged row may be a rolled-up
+category directory rather than a module.** Check whether the flagged directory has
+its own `pom.xml` and how many `pom.xml` files sit beneath it; a row covering
+hundreds of sibling modules (Camel's `components`, Quarkus's `extensions`) is not a
+hub in Measurement 1's sense and points the opposite way. Report which of the two
+it is.
+
 **Agent B -- dependency closure shape:**
-No single script for this (per `playbook/01-assess-first.md`, Measurement 2). Run,
-against the hub module Agent A identified:
 ```bash
-mvn dependency:tree -Dscope=test -pl <hub-module> -am
+./tools/assess-dependency-closure.sh <target-repo-root> [--hub <module>] [--profile <spec>] [--emit-config <file>]
 ```
-Return, explicitly separated: (1) direct `compile`-scope closure members, (2)
-direct `test`-scope closure members, (3) transitive-only members and how many hops
-down they sit, (4) anything a build profile (release, `-Dfull`, native-image) adds
-that the default reactor doesn't show. Do not collapse "direct" and "transitive"
-into one undifferentiated list -- the distinction is what determines whether a
-one-hop dependency-graph edit changes the closure or a module needs to actually
-move. Also record the default and profile-activated module counts (`mvn validate`'s
-"Reactor Build Order" output, not an inferred estimate).
+This is Measurement 2's tool (per `playbook/01-assess-first.md`). `--hub` defaults
+to whatever `assess-test-weight.sh` flagged in Agent A, so the two measurements
+chain without a human copying a module name between them; pass `--hub` only to
+override. The tool runs `mvn dependency:tree` at test scope and at compile scope,
+parses both, and returns exactly the four-way split the manual walk used to
+approximate: (1) direct `compile`-scope closure members, (2) direct `test`-scope
+closure members, (3) transitive-only members with their hop counts, (4) anything a
+build profile adds (pass `--profile`, e.g. `--profile -Dfull`). It also cross-checks
+its module count against Maven's own `[n/N]` Reactor Build Order counter and
+refuses (exit 1) rather than publishing a partial closure when the reactor does not
+build. A committed tool with a refusal path is stronger evidence than a manual walk,
+so treat its output as instrument output, not as a guess to second-guess.
+
+Keep the manual `mvn dependency:tree -Dscope=test -pl <hub-module> -am` as the
+documented fallback for the one case the tool cannot handle: a reactor that does
+not build at all, where the tool refuses and the manual walk is the only way to get
+a (clearly-labelled, lower-confidence) number.
 
 **Agent C -- PR mix:**
 Using Step 2's verbatim path-filter patterns (not the example Apicurio config, not
-invented defaults) and Agent B's closure findings:
+invented defaults) and the config Agent B's `--emit-config` produced:
 ```bash
-./tools/assess-pr-mix.sh --repo <owner/name> --config <derived-config-file> --since <2-4 weeks back> --limit 30-40
+./tools/assess-pr-mix.sh --repo <owner/name> --config <emit-config-output> --since <2-4 weeks back> --limit 30-40
 ```
-Build the config file's `HUB_CLOSURE_PATTERNS` from Agent B's direct+transitive
-closure list, not from `tools/pr-mix-config.example.conf` verbatim -- that file is
-Apicurio Registry's own derived answer, not a template of path names to reuse.
+Have Agent B pass `--emit-config <file>` so the config's `HUB_CLOSURE_PATTERNS` is
+generated from the measured closure, not hand-transcribed out of the report. That
+transcription step is what produced `tools/pr-mix-config.example.conf`'s wrong
+pattern (an over-broad prefix that inflated the beneficiary ceiling), so do not
+reproduce it by hand here: `--emit-config` exists to remove it. Do not copy
+`pr-mix-config.example.conf` verbatim either; that file is Apicurio Registry's own
+derived answer, not a template of path names to reuse.
 Return the full classification table and the `BENEFICIARY` percentage specifically,
 since that's the number Step 4 needs.
 
@@ -139,7 +164,12 @@ candidate verdict:
 
 - **DISQUALIFIED** -- name the specific measurement (A/B/C/D) and the specific
   number that disqualifies it. "Hub-dominated" is not a reason; "Agent A found `app`
-  holds 61% of test files against a 40% hub threshold" is.
+  holds 61% of test files against a 40% hub threshold" is. A hub flag alone is
+  never enough to disqualify: the 40% line is an undated heuristic that nine
+  measured reactors did not support, so a DISQUALIFIED verdict resting on
+  Measurement A needs Agent B's closure or Agent C's beneficiary share behind it,
+  and a hub flag that moves across Agent A's sensitivity ladder is not a
+  disqualifying finding at all.
 - **ADOPT** -- for techniques `playbook/02-techniques.md` documents as structurally
   insensitive (plugin skips, path-filter-based job gating) with no disqualifying
   finding from Steps 2-3.
@@ -190,12 +220,14 @@ it; do not omit a section for brevity.
 
 ## Repo Profile
 - Reactor size: <default reactor module count> default, <profile> profile: <count>
-- Hub module: <name> (<percentage>% of test files) | No dominant hub found
+- Hub module: <name> (<percentage>% of test files, stable across Agent A's
+  threshold ladder | flagged only above/below <threshold>, so treat with care) |
+  No dominant hub found
 - Main CI workflow: <name>, gated by: <path-filter summary from Step 2>
 
 ## Four Measurements
 ### 1. Test-weight distribution
-<Agent A's table and hub verdict>
+<Agent A's table, hub verdict, and threshold-sensitivity ladder>
 ### 2. Dependency closure shape
 <Agent B's direct/transitive/test-scope breakdown, module counts>
 ### 3. PR mix
@@ -240,6 +272,15 @@ Mirrors the source command's own false-positive list, adapted to this domain:
   threshold, measured 2026-08-03" is. The date is not decoration: the same figure read
   49.4% before a denominator bug in the tool was fixed, and a reactor's test weight
   drifts as modules are added (see `playbook/01-assess-first.md`'s tooling note).
+- **The 40% threshold is not a measured constant, so a near-the-line hub is not a
+  finding.** It is a heuristic starting point, and an attempt to ground it against
+  nine public Maven reactors found no distributional break at 40 anywhere in the
+  sample; Infinispan is flagged at 40.1% and Flink is not flagged at 37.4%, a
+  difference of under three points that decides opposite verdicts (see
+  `playbook/01-assess-first.md`, "Where the 40% default comes from"). If Agent A's
+  `--sensitivity` ladder shows the flagged set changing, the hub verdict is the
+  threshold's and not the repo's: score any verdict resting on it no higher than
+  25 ("plausible but unmeasured") and report the raw share instead.
 - **PR-mix needs the repo's real path filters, not defaults.** A Measurement C run
   against `tools/pr-mix-config.example.conf` unmodified, or against invented generic
   patterns, is measuring nothing about the target repo. It must use Step 2's
@@ -249,6 +290,15 @@ Mirrors the source command's own false-positive list, adapted to this domain:
   reconcile), that's a tooling finding to flag and fix, not a structural fact about
   the repo to build a verdict on. `playbook/01-assess-first.md`'s tooling note is
   the worked example of exactly this distinction.
+- **Instrument provenance changes confidence, not just the number.** A closure
+  produced by `tools/assess-dependency-closure.sh` (a committed tool that
+  cross-checks its module count against Maven's own `[n/N]` counter and refuses
+  rather than emitting a partial closure) is stronger evidence than a manual
+  `mvn dependency:tree` walk, which can miss a silent truncation and carries no
+  such refusal path. A Measurement B from the tool can anchor an ADOPT-or-experiment
+  verdict; a Measurement B from the manual fallback (a reactor that would not build)
+  is "plausible but unverified" and the report says so. Do not score the two as
+  equal.
 - **"Disqualified elsewhere" is not "disqualified here."** A technique this
   playbook's own case studies retired for Apicurio Registry (Scalpel) is not
   automatically disqualified for the target repo -- rerun the measurements. The
@@ -263,7 +313,11 @@ Mirrors the source command's own false-positive list, adapted to this domain:
   NEEDS-MEASUREMENT or ADOPT verdicts on techniques that change test-skipping
   behavior -- a clean assessment is a green light to *experiment* per that page, not
   a green light to merge a blocking gate directly.
-- It does not fabricate a Measurement B script run where none exists. Agent B's
-  `dependency:tree` walk is manual-but-guided, not a canned tool -- treat its output
-  with the same evidentiary weight as Agents A/C/D's tool output, not less, but
-  don't pretend a tool ran it.
+- It does not invent a Measurement B result. Agent B's closure is produced by
+  `tools/assess-dependency-closure.sh`, a committed tool with a refusal path (exit
+  1 when the reactor does not build, rather than a partial closure). Treat its
+  output as instrument output, the same evidentiary class as Agents A/C/D. The one
+  case where a manual `mvn dependency:tree` walk is the right call is a reactor
+  that will not build at all, where the tool refuses: then the manual walk is the
+  fallback, its output is clearly lower-confidence than a tool-produced closure,
+  and the report must say so rather than presenting it as if the tool ran.
