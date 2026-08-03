@@ -1,0 +1,8 @@
+{
+  "jobs": [
+    { "databaseId": 870021, "name": "Build", "status": "completed", "conclusion": "success",
+      "startedAt": "2026-08-01T10:00:00Z", "completedAt": "2026-08-01T10:020:00Z" },
+    { "databaseId": 870022, "name": "Unit Tests / core", "status": "completed", "conclusion": "success",
+      "startedAt": "2026-08-01T10:020:00Z", "completedAt": "2026-08-01T10:120:00Z" }
+  ]
+}

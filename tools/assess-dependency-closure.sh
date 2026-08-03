@@ -375,6 +375,7 @@ import sys
 (repo_root, hub, hub_source, mvn_desc, profile_args,
  default_log, profile_log, tree_log, emit_config, json_flag) = sys.argv[1:11]
 emit_json = (json_flag == '1')
+emitted_json = False
 
 # The report is evidence and is never suppressed. When the config is going to
 # stdout it moves to stderr instead, so that `--emit-config - > my.conf` yields a
@@ -764,7 +765,15 @@ if emit_json:
         }
     REAL_STDOUT.write(json.dumps(doc))
     REAL_STDOUT.write('\n')
-    sys.exit(0 if not truncated else 2)
+    # Do not exit yet if a config was also requested: --json --emit-config
+    # together writes the JSON to stdout (above) AND the config to its file
+    # (the emit_config block far below). Exiting here would skip the config,
+    # which is how the run-all driver threads Measurement 2 into Measurement 3.
+    # The human report between here and there prints to the /dev/null stdout
+    # set up above, so it is harmlessly discarded either way.
+    if not emit_config:
+        sys.exit(0 if not truncated else 2)
+    emitted_json = True
 
 # --- Config emission ----------------------------------------------------
 # Turns the closure printed above into an assess-pr-mix.sh config. The shell

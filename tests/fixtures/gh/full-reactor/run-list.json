@@ -1,0 +1,6 @@
+[
+  { "databaseId": 7001, "conclusion": "success" },
+  { "databaseId": 7002, "conclusion": "success" },
+  { "databaseId": 7003, "conclusion": "failure" },
+  { "databaseId": 7004, "conclusion": "" }
+]

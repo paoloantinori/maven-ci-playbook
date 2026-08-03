@@ -1,0 +1,5 @@
+[
+  { "number": 201, "title": "Fix bug in core" },
+  { "number": 202, "title": "Add api endpoint" },
+  { "number": 203, "title": "Docs: readme typo" }
+]
