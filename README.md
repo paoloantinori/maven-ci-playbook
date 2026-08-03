@@ -127,6 +127,7 @@ playbook/
 case-studies/
   scalpel-affected-modules.md      Full arc: hypothesis -> shadow group -> retirement
   dependency-analysis-quarkus.md   Three tools, three sets of blind spots
+  no-hub-debezium.md               A reactor with no hub: the opposite column
 tools/
   assess-test-weight.sh    Per-module test-file distribution, hub detection
   assess-pr-mix.sh         PR classification against your repo's real path filters
