@@ -1,7 +1,7 @@
 ---
 id: TASK-26
 title: 'Add per-tool reference docs with captured output, and verify them in CI'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
 updated_date: '2026-08-03 08:13'
@@ -38,3 +38,6 @@ Fix the -h shebang line while in the area.
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+Landed. tools/README.md + 6 captured examples under tools/examples/ + docs-tool-examples.sh that regenerates from fixtures and asserts match (drift-catching verified). AC #4 already done by TASK-35.
