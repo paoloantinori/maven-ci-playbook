@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Reactor whose 'components' dir is a pom-bearing aggregator spanning three
+     nested modules (the Camel components/ shape, in miniature). components holds
+     a majority of the reactor's test files BETWEEN its three members, but no
+     single member dominates: each member holds the same share. The tool's pom
+     branch counts components recursively, so its row is a SUM. A hub verdict on
+     that sum describes something that does not exist. TASK-39. -->
+<project><modelVersion>4.0.0</modelVersion>
+<groupId>com.example</groupId><artifactId>aggregate-pom-root</artifactId><version>1</version>
+<packaging>pom</packaging>
+<modules><module>components</module><module>core</module></modules>
+</project>

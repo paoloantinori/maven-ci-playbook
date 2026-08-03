@@ -174,13 +174,26 @@ structure, the one module-level skipping exists to exploit. The other six rows a
 single modules with exactly one POM each, checked directly. On those six alone the
 shares are 92.6, 50.9, 48.6, 40.1, 37.4 and 16.8, which has the same shape and the
 same missing gap at 40, so dropping the three category rows does not rescue the
-threshold either. Treat a category row as a question rather than a verdict: re-run
-the tool with that directory as the reactor root to see whether its weight sits in
-one member or spreads across them. Both drill-downs were run and both answer
-"spreads": inside Camel's `components` the largest member is `camel-spring-parent`
-at 968 of 8998 files, 10.8%, and inside Quarkus's `extensions` it is
-`resteasy-reactive` at 1163 of 6597, 17.6%. Neither reactor has a hub at all in
-this measurement's sense, and at the top level the tool called both hub-dominated.
+threshold either. Treat a category row as a question rather than a verdict: the
+tool now answers it directly, because a rolled-up row that clears the threshold is
+reported as `AGGREGATE` rather than `HUB`, with the largest single member named
+and its share printed against the reactor total (so it is comparable to the
+threshold). The decision that follows from this: **an aggregate cannot be a hub.**
+A hub is one module whose dependency closure drags the reactor in behind it, and a
+category of several hundred independent sibling modules is the opposite structure,
+the one module-level skipping exists to exploit. So the tool draws no hub verdict
+for an aggregate row, and an assessment must not either.
+
+Both drill-downs were run and both answer "spreads": inside Camel's `components`
+(494 member modules) the largest member is `camel-spring-parent` at 968 files,
+7.4% of the 13150 reactor total, and inside Quarkus's `extensions` (920 member
+modules) it is `resteasy-reactive` at 1163 files, 10.1% of the 11534 reactor
+total. (The share is of the whole reactor, not of the aggregate's own subtotal:
+968 of Camel's 8998 `components` files is 10.8%, and 1163 of Quarkus's 6597
+`extensions` files is 17.6%, but only the reactor-total share answers the question
+"does any single module clear the threshold?", and neither does.) Neither reactor
+has a hub at all in this measurement's sense, and before the fix the tool called
+both hub-dominated.
 
 **What to do instead of trusting the default.** Run `tools/assess-test-weight.sh
 <repo-root> --sensitivity`, which prints the flagged set at 25, 30, 35, 40, 45, 50
