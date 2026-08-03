@@ -159,11 +159,95 @@ it into having been right.
 
 ## Linting and CI
 
-`.github/workflows/ci.yml` runs three checks on every push to `main` and every
-pull request: `bash -n` over `tools/*.sh`, ShellCheck, and the no-em-dash grep.
-Run them locally before opening a pull request. The workflow requests only
-`contents: read`, uses no secrets, and pins its one action to a full commit SHA.
-`.github/dependabot.yml` keeps that pin current on a monthly cadence.
+`.github/workflows/ci.yml` runs two jobs, on every push to any branch and on
+every pull request. The workflow requests only `contents: read`, uses no
+secrets, and pins its one action to a full commit SHA. `.github/dependabot.yml`
+keeps that pin current on a monthly cadence.
+
+**Lint tools, tests and docs** runs `bash -n`, ShellCheck, and the no-em-dash
+grep. The first two work from a file list discovered at run time with `find`
+over `tools` and `tests`, not from a glob:
+
+```
+find tools tests -type f \( -name '*.sh' -o -path 'tests/stubs/*' \)
+```
+
+The previous list was `tools/*.sh`, which silently excluded
+`tools/lib/gh-runs.sh` for as long as that file had existed, and everything
+under `tests/` along with it. That gap was invisible precisely because a glob
+cannot report the files it failed to match: it matches what it matches and says
+nothing about the rest. `find` picks up a new subdirectory on its own, the step
+prints the number of files it is about to check, and a `tools` or `tests`
+directory that went missing fails the step instead of quietly checking nothing.
+The `tests/stubs/*` clause is there because the stubs are meant to be found on
+`PATH` as `gh` and `sleep`, so they carry no `.sh` suffix.
+
+**Tool regression tests** runs `./tests/run-tests.sh`, the fixture and stub
+driven suite described in `tests/README.md`. It needs no credentials and makes
+no network calls: every `gh` invocation is served by `tests/stubs/gh` from
+committed fixtures, so it runs on every pull request including one from a fork.
+
+Run all of it locally before opening a pull request:
+
+```
+./tests/run-tests.sh
+mapfile -t files < <(find tools tests -type f \
+  \( -name '*.sh' -o -path 'tests/stubs/*' \) | sort)
+for f in "${files[@]}"; do bash -n "$f"; done
+shellcheck -x "${files[@]}"
+grep -rP '\x{2014}' --include='*.md' .   # must print nothing
+```
+
+`./tests/run-tests.sh` takes a name or a substring to run one case
+(`./tests/run-tests.sh test-weight`), and `--list` to see them all.
+`tests/README.md` documents the fixtures, the `gh` stub, and how to prove a new
+case actually fails against the implementation it is meant to catch, which is
+the part that makes it a regression test rather than a green tick.
+
+**A same-repo pull request runs this workflow twice, and that is accepted.** The
+`push` trigger covers every branch (`'**'`, not `'*'`, because `'*'` does not
+match a ref containing a slash and the branches here are named
+`backlog/<thing>`). It used to cover only `main`, so a feature branch could
+accumulate commits on the remote with no CI evidence behind any of them until
+someone opened a pull request. Widening it means that once a pull request is
+open, one push produces two runs. The alternatives, and why this one:
+
+- The two runs are not the same check. `push` builds the branch tip;
+  `pull_request` builds the merge result, which is the branch merged into its
+  base. A green branch tip with a red merge result is an ordinary outcome, and
+  it is the merge result that says whether merging is safe. Suppressing either
+  run throws away an answer the other cannot give.
+- A `concurrency` group keyed on the ref with `cancel-in-progress` does not
+  deduplicate this pair at all: the two events carry different refs
+  (`refs/heads/<branch>` and `refs/pull/<n>/merge`), so both still run. Keying
+  it on the head ref instead would collapse them, at the price of turning one of
+  the two into a cancelled run, which reads as an ambiguous grey mark rather
+  than an answer. Cancellation is the wrong instrument here: it exists to
+  abandon superseded work, and neither of these two supersedes the other.
+- Filtering one trigger away reopens the gap that widening the branch filter
+  just closed, in one direction or the other. Dropping `push` leaves a branch
+  with no pull request unchecked; dropping `pull_request` leaves the merge
+  result unchecked.
+- The cost is one extra run of a job set that installs nothing. The suite takes
+  about 1.7s wall clock locally (three runs on one machine: 1.60s, 1.78s,
+  1.76s), and no runner timing is quoted here because it has not run in CI yet.
+
+Revisit this if the workflow grows expensive enough that a duplicate run costs
+real time. The honest fix then is to make the jobs cheaper or to put the
+expensive one behind a path filter, not to stop checking the merge result.
+
+**ShellCheck runs at default severity, with `-x`.** The step used to pin
+`-S warning`, which suppresses `info` and `style` findings. Everything under
+`tools/` and `tests/` passes at the default level as it stands, which was
+verified before the downgrade was removed, so the stricter setting cost nothing
+on the day it was adopted and its whole job is to keep it that way. `-x` makes
+ShellCheck follow `source` directives, so `tools/lib/gh-runs.sh` and
+`tests/lib/assert.sh` are checked in the context that actually sources them
+rather than skipped with an SC1091 note. `.shellcheckrc` at the repository root
+sets `source-path=SCRIPTDIR` so those directives resolve relative to the script
+being checked instead of to the working directory; ShellCheck reads that file
+from the checked script's directory and every parent, which is what makes a
+local run from anywhere in the checkout agree with CI.
 
 **ShellCheck is deliberately not version-pinned.** CI runs whatever ShellCheck
 the runner image ships (0.9.0 on `ubuntu-24.04` as of image `20260720.247.2`),
@@ -230,9 +314,20 @@ Contributions are accepted under the Apache License 2.0, per section 5 of
 tools or in the published figures; a figure you believe is wrong is a legitimate
 issue on its own, and rules 4 through 6 above say what happens next.
 
-There is no published security contact yet. `SECURITY.md` and a read-only
-permissions statement are tracked as `TASK-22` in the backlog, and until that
-lands there is no private disclosure channel to point you at.
+`SECURITY.md` states what the tools access, what they never do, and the threat
+model they are built for, with the commands that reproduce each of those claims.
+Read it before running anything in `tools/` against a repository you care about.
 
-<!-- TODO(maintainer): replace the paragraph above with a pointer to SECURITY.md
-     once TASK-22 lands, including the actual disclosure contact. -->
+There is still no published security contact. `SECURITY.md` says so in its own
+"Reporting a vulnerability" section rather than naming a channel that does not
+exist, and until one is chosen a security defect goes in a public issue like any
+other. If that is the wrong venue for what you found, open an issue without the
+details and ask for a private channel to be set up.
+
+<!-- TODO(maintainer): a disclosure channel still has to be chosen and published.
+     THIS IS THE ONLY REMAINING PLACEHOLDER FROM TASK-22 AND IT BLOCKS MAKING THE
+     REPOSITORY PUBLIC. When it is decided, replace the paragraph above with a
+     pointer to the channel and replace the matching TODO(maintainer) block in
+     SECURITY.md, which carries the same warning and the candidate options. Do
+     not invent an address here: an unmonitored contact is worse than the
+     honest "there is none" both files currently carry. -->

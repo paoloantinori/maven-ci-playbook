@@ -1,13 +1,14 @@
 ---
 id: TASK-30
 title: Give the no-em-dash CI check an exemption mechanism
-milestone: M5 - Supply chain and repo hygiene
 status: To Do
 assignee: []
 created_date: '2026-08-03 08:42'
+updated_date: '2026-08-03 11:10'
 labels: []
+milestone: M5 - Supply chain and repo hygiene
 dependencies: []
-priority: low
+priority: high
 ---
 
 ## Description

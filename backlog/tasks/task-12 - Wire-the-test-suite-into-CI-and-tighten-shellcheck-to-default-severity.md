@@ -1,10 +1,10 @@
 ---
 id: TASK-12
 title: Wire the test suite into CI and tighten shellcheck to default severity
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-03 07:58'
-updated_date: '2026-08-03 08:12'
+updated_date: '2026-08-03 11:10'
 labels: []
 milestone: M2 - Test harness
 dependencies:
@@ -32,6 +32,12 @@ Optionally extend linting to cover what is currently unchecked: the skill file a
 - [ ] #3 A .shellcheckrc makes local runs match CI
 - [ ] #4 The shellcheck glob covers any shared library files as well as tools/*.sh
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+SCOPE ADDED 2026-08-03, now on the critical path: the workflow triggers on push to main and pull_request only, so the pushed feature branch backlog/m1-m2-tooling produced NO CI run at all. Six commits currently have zero CI evidence. TASK-12 must make a push to any branch run the workflow, and must make a deliberate, recorded decision about the duplicate-run behaviour for same-repo pull requests (unfiltered push plus pull_request fires twice for one commit). The decision goes in CONTRIBUTING.md's 'Linting and CI' section alongside the shellcheck no-pin precedent. Sent to the in-flight agent rather than edited underneath it.
+<!-- SECTION:NOTES:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->

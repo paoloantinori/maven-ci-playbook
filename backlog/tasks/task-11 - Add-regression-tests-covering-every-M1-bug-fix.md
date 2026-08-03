@@ -1,10 +1,10 @@
 ---
 id: TASK-11
 title: Add regression tests covering every M1 bug fix
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-03 07:58'
-updated_date: '2026-08-03 07:59'
+updated_date: '2026-08-03 11:00'
 labels: []
 milestone: M2 - Test harness
 dependencies:

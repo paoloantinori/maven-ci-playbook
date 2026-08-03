@@ -27,6 +27,18 @@ Conventions:
 
 ### Added
 
+- `tests/run-tests.sh`, a dependency-free regression suite. 15 cases, one per
+  defect fixed in this cycle, each asserting on output content rather than exit
+  status alone and each demonstrated to FAIL against the pre-fix implementation
+  via a `TOOLS_DIR` override. Against tree `0c7231c^` the only golden that fails
+  is `root-tests`, while `target-noise`, `odd-names` and `kotlin` pass, which is
+  the evidence that those three lock in already-correct behaviour rather than
+  guarding a fix.
+- A `Tool regression tests` job in CI, running on every push and pull request.
+  It needs no credentials or network: every `gh` call is served from committed
+  fixtures, so it is safe on a fork pull request.
+- `.shellcheckrc`, so a local ShellCheck run resolves `source=` directives the
+  same way CI does.
 - `tools/assess-dependency-closure.sh`, closing the one measurement in the method
   that had no tool. Measurement 2 previously required a hand-derived
   `mvn dependency:tree` walk, and its output is what Measurement 3's
@@ -66,6 +78,14 @@ Conventions:
 
 ### Changed
 
+- CI runs on every branch, not only `main`. A pushed feature branch previously
+  produced no run at all, so commits could sit on the remote with zero CI
+  evidence while every gate passed locally. The filter is `**` rather than `*`
+  because `*` does not match a ref containing a slash.
+- ShellCheck runs at default severity with `-x`, over a file list discovered by
+  `find` across `tools/`, `tools/lib/` and `tests/`. The previous
+  `-S warning tools/*.sh` silently excluded the shared library and every test
+  file, and a glob cannot report the files it failed to match.
 - `--runs N` now means N. Both run-scanning tools passed N to `gh run list`,
   which returns N runs of any status, and only then filtered to completed ones,
   so asking for 20 samples could silently yield 6. They now widen the listing

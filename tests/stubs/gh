@@ -18,6 +18,11 @@
 #
 # Files read from $GH_STUB_DIR:
 #   pr-list.json                JSON array for `gh pr list --json ...`
+#   pr-list.err                 used INSTEAD of pr-list.json when that file is
+#                               absent: stderr for the listing, exit 1, which is
+#                               how gh answers a bad repo, an expired token or a
+#                               search qualifier GitHub rejects. The same .err
+#                               fallback applies to run-list.json.
 #   pr-diff/<pr>.out            stdout for `gh pr diff <pr> --name-only`, exit 0
 #                               (an empty file is the empty-diff scenario)
 #   pr-diff/<pr>.err            stderr for the same, exit 1 (API failure; if the
@@ -33,7 +38,10 @@
 #                               scenario and exits 1 like the real CLI
 #
 # A --jq expression is applied with real jq, not pre-rendered, so the tools'
-# actual jq filters are what gets exercised.
+# actual jq filters are what gets exercised. `--limit N` is honoured the way the
+# real CLI honours it, by truncating the listed array to the first N entries: a
+# scan that widens its listing window to reach a target sample size is only
+# testable against a stub that answers a narrow window narrowly.
 #
 # Exit codes: 0 and 1 mimic gh. 64 means the stub itself was misused (unknown
 # subcommand, unknown flag, missing scenario file) and never comes from gh, so a
@@ -70,14 +78,21 @@ STATE_DIR="${GH_STUB_STATE:-${TMPDIR:-/tmp}/gh-stub-state}"
 args=()
 jq_expr=""
 branch=""
+limit=""
 
 # Value-taking flags are enumerated rather than skipped generically: an
 # unrecognized flag exits 64 instead of leaking its value into the positional
 # args, where it could silently change which run id or PR number is served.
 while (( $# > 0 )); do
   case "$1" in
-    --repo|--state|--limit|--search|--json|--workflow)
+    --repo|--state|--search|--json|--workflow)
       (( $# >= 2 )) || die "$1 requires a value"
+      shift 2
+      ;;
+    --limit)
+      (( $# >= 2 )) || die "$1 requires a value"
+      [[ "$2" =~ ^[0-9]+$ ]] || die "--limit must be a non-negative integer, got: $2"
+      limit="$2"
       shift 2
       ;;
     --branch)
@@ -103,13 +118,30 @@ while (( $# > 0 )); do
   esac
 done
 
+# Serves a listing. A missing .json with a sibling .err present is the "gh
+# itself failed" scenario: stderr is replayed and the exit status is 1, the same
+# way `run view` handles a missing run file.
+#
+# --limit is applied as a jq array slice before the caller's own filter, so a
+# tool that widens its window sees a widening answer. Without that the stub
+# always looks like a repository whose history is exhausted, and every
+# sample-size claim tests the same single code path.
 emit_json() {
-  local file="$1"
-  [[ -f "$file" ]] || die "no canned response at $file"
+  local file="$1" errfile="${1%.json}.err" slice="."
+  if [[ ! -f "$file" ]]; then
+    if [[ -f "$errfile" ]]; then
+      cat "$errfile" >&2
+      exit 1
+    fi
+    die "no canned response at $file"
+  fi
+  [[ -n "$limit" ]] && slice=".[:$limit]"
   if [[ -n "$jq_expr" ]]; then
-    jq -r "$jq_expr" <"$file"
-  else
+    jq -r "$slice | $jq_expr" <"$file"
+  elif [[ "$slice" == "." ]]; then
     cat "$file"
+  else
+    jq "$slice" <"$file"
   fi
 }
 

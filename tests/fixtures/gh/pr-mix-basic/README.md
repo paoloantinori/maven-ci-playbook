@@ -32,9 +32,16 @@ tools/assess-pr-mix.sh --repo owner/name --config "$GH_STUB_DIR/pr-mix.conf" --s
 Exit status 0. Full stdout is in `expected-pr-mix.txt`. The summary numbers are:
 
 - PRs listed 8, classified 5, dropped 3 (37.5%): 2 api failures, 1 empty diff
-- triggers unit tests 4 (80%): hub-affected 2, beneficiary 1, ci-only 1
-- no unit trigger 1
-- beneficiary share of classified 20%
+- triggers unit tests 4 (80.0%): hub-affected 2 (40.0%), beneficiary 1 (20.0%),
+  ci-only 1 (20.0%)
+- no unit trigger 1 (20.0%)
+- beneficiary share of classified 20.0%
+
+The one-decimal percentages and the per-class shares arrived with TASK-6, which
+replaced the truncating bash integer division in the summary with awk. The
+golden was regenerated for that change, and the regeneration was checked the way
+the section below requires: every PR's class and every integer count is
+byte-identical to the previous golden, and only the percentage formatting moved.
 
 `--since` has to be passed explicitly. Its default is "14 days ago", which would
 put a moving date in the header line and in the `gh pr list --search` argument.

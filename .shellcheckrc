@@ -1,0 +1,18 @@
+# ShellCheck configuration, read by both CI and your local run.
+#
+# CI runs `shellcheck -x` at DEFAULT severity over tools/, tools/lib/ and
+# tests/. There is no -S downgrade and no blanket disable here on purpose: the
+# scripts pass clean as they stand, so the cost of the strict setting is zero
+# today and the benefit is that it stays that way.
+#
+# ShellCheck reads this file from the checked script's directory and every
+# parent, so a run from anywhere inside the checkout picks it up and matches CI.
+# See CONTRIBUTING.md, "Linting and CI", for why the ShellCheck version itself
+# is deliberately not pinned.
+
+# Resolve `# shellcheck source=...` directives relative to the script being
+# checked rather than to the working directory. Without it `-x` cannot follow
+# tools/lib/gh-runs.sh or tests/lib/assert.sh unless shellcheck happens to be
+# invoked from the right directory, and the follow silently degrades into an
+# SC1091 "not following" note.
+source-path=SCRIPTDIR
