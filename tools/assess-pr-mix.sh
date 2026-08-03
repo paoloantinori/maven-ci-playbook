@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# @help
 # assess-pr-mix.sh -- Classify merged PRs by which CI path filters they trigger.
 #
 # Measurement #3 from playbook/01-assess-first.md: before adopting
@@ -64,6 +65,7 @@
 # The BENEFICIARY count, as a share of total, is the real ceiling for any
 # module-level test-skipping technique: it's the only bucket where skipping
 # could plausibly happen.
+# @end
 set -euo pipefail
 
 # Above this drop rate the BENEFICIARY figure is printed with an explicit
@@ -103,7 +105,14 @@ while [[ $# -gt 0 ]]; do
     --until) require_value "$@"; UNTIL="$2"; shift 2 ;;
     --limit) require_value "$@"; LIMIT="$2"; shift 2 ;;
     --json) JSON=1; shift ;;
-    -h|--help) grep '^#' "$0" | sed 's/^#//'; exit 0 ;;
+    -h|--help)
+      # Print only the @help..@end block, not every column-0 comment: the file
+      # carries maintainer rationale (find/pipefail interactions, rate-limit
+      # tradeoffs) that is valuable in place but is not user help. The sentinels
+      # delimit what a reader typing -h needs; everything else stays where it is.
+      sed -n '/^# @help$/,/^# @end$/{/^# @/d;s/^# \?//;p}' "$0"
+      exit 0
+      ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
