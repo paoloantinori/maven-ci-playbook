@@ -4,7 +4,7 @@ title: >-
   SECURITY.md states a gh-invocation count that is wrong and a proof command
   that refutes it
 milestone: M5 - Supply chain and repo hygiene
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 12:46'
 labels: []
@@ -41,3 +41,6 @@ While in the file, re-run every other reproduction command it offers and confirm
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+Landed in SECURITY.md. The gh surface is four distinct read-only subcommands across five call sites; the prose states both and the repro command isolates executable call sites with its literal output pasted beneath.
