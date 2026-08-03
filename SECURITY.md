@@ -37,7 +37,8 @@ Each claim below is checked, not assumed. The commands that reproduce the checks
 are in the next section.
 
 **They read GitHub, they never write to it.** Across all five tools plus the
-shared `tools/lib/gh-runs.sh`, exactly four `gh` invocations exist:
+shared `tools/lib/gh-runs.sh`, four distinct `gh` subcommands appear, across
+five call sites:
 
 | Command | Where | What it reads |
 | --- | --- | --- |
@@ -45,6 +46,12 @@ shared `tools/lib/gh-runs.sh`, exactly four `gh` invocations exist:
 | `gh pr diff <n> --repo R --name-only` | `tools/assess-pr-mix.sh` | one PR's changed-file paths |
 | `gh run list --repo R --workflow W --limit N --json databaseId,conclusion` | `tools/lib/gh-runs.sh` | workflow run ids and conclusions |
 | `gh run view <id> --repo R --json jobs --jq ...` | `tools/lib/gh-runs.sh` | one run's job names, timestamps, conclusions |
+
+The security-relevant count is the four distinct subcommands (the API surface is
+four read-only verbs), not the five call sites; `gh run view` is issued from two
+places in `gh-runs.sh` for two different shapes of run. Which number a reader
+caries away matters less than that the file no longer ships a figure its own
+reproduction command refutes, which is what the earlier wording did.
 
 `tools/lib/gh-runs.sh` is what `tools/assess-job-timings.sh` and
 `tools/assess-experiment-accuracy.sh` both use, so those two tools issue no `gh`
@@ -103,10 +110,20 @@ run commands. See the "Security and permissions" section of `README.md`.
 Nothing above needs to be taken on trust. From a checkout:
 
 ```
-# The complete gh surface, statically. Prints four call sites, all reads.
-grep -nw gh tools/*.sh tools/lib/*.sh
+# Every executable gh call site, statically. The anchor (start-of-line,
+# whitespace, or a command-substitution/assignment/negation character) excludes
+# the word "gh" in comments, error strings and Python heredocs, which a plain
+# `grep -w gh` does not. Prints five call sites, all reads:
+grep -nE '(^|[[:space:]]|[$()`!=(])gh (pr|run) (list|diff|view)' \
+  tools/*.sh tools/lib/*.sh | grep -vE ':[[:space:]]*#' | grep -vE 'echo "|print\('
+# tools/assess-pr-mix.sh:293:    if out=$(gh pr diff "$pr" --repo "$REPO" --name-only 2>"$errfile"); then
+# tools/assess-pr-mix.sh:349:if ! gh pr list --repo "$REPO" --state merged --limit "$LIMIT" --search "$RANGE" \
+# tools/lib/gh-runs.sh:126:    if ! rows=$(gh run list "${list_args[@]}"); then
+# tools/lib/gh-runs.sh:194:    gh run view "$run_id" --repo "$repo" --json jobs --jq "$filter"
+# tools/lib/gh-runs.sh:210:  if ! gh run view "$run_id" --repo "$repo" --json jobs --jq "$filter" >"$tmp"; then
 
-# No mutating gh verb and no other network client exists.
+# No mutating gh verb and no other network client exists (empty output is the
+# passing result):
 grep -nEw 'gh (api|issue|release|secret|label|gist)|curl|wget|nc|ssh|scp|rsync' \
   tools/*.sh tools/lib/*.sh
 
