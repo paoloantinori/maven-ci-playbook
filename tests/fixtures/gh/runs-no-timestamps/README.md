@@ -14,17 +14,19 @@ Multi-run timings, exit status 1, stderr
 tools/assess-job-timings.sh --repo owner/name --workflow verify.yaml --runs 5
 ```
 
-Single-run timings, exit status 0, stdout
+Single-run timings, exit status 1, stderr
 `No jobs with valid start/complete timestamps found (all skipped or still running).`:
 
 ```
 tools/assess-job-timings.sh --repo owner/name --workflow verify.yaml --run 5101
 ```
 
-The two modes disagree on exit status for the same underlying condition: the
-multi-run path treats "no usable timestamps" as a failure, the single-run path as
-a normal empty result. Recorded here as observed behaviour, not endorsed. A test
-should assert what the tool does today so that changing it is a deliberate act.
+Both modes treat "no usable timestamps" the same way: exit 1, stderr. The two
+used to disagree (single-run exited 0 on stdout); TASK-29 made them consistent,
+on the reading that no usable timestamps is a data-collection failure
+indistinguishable from an empty gh-pr-list window, not a successfully computed
+empty result. A caller checking exit status gets the same answer for the same
+condition regardless of whether it passed --run or --runs.
 
 Accuracy, exit status 0:
 

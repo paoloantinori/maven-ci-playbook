@@ -53,11 +53,14 @@ gh_stub_deactivate
 assert_status 1 "multi-run exits 1 when every job lacks usable timestamps"
 assert_contains "$RUN_ERR" "No jobs with valid timestamps found across 1 runs" "naming how many runs were scanned"
 
-# The single-run path answers the same condition with exit 0 and a sentence.
-# Recorded here as observed behaviour, not endorsed: the asymmetry is filed as
-# TASK-29, and pinning it means changing it has to be a deliberate act.
+# The single-run path treats the same condition the same way: exit 1, stderr. The
+# two modes used to disagree (single-run exited 0 on stdout); TASK-29 made them
+# consistent, on the reading that no usable timestamps is a data-collection
+# failure, the same class as an empty gh-pr-list window, not a successfully
+# computed empty result.
 gh_stub_activate runs-no-timestamps || exit 1
 run "$TOOLS_DIR/assess-job-timings.sh" --repo owner/name --workflow verify.yaml --run 5101
 gh_stub_deactivate
-assert_status 0 "single-run mode treats the same condition as a normal empty result (TASK-29)"
-assert_contains "$RUN_OUT" "No jobs with valid start/complete timestamps found" "printing the explanation on stdout"
+assert_status 1 "single-run mode now exits 1 for the same condition as multi-run (TASK-29)"
+assert_contains "$RUN_ERR" "No jobs with valid start/complete timestamps found" "printing the explanation on stderr, like multi-run"
+assert_not_contains "$RUN_OUT" "No jobs with valid" "and not on stdout"

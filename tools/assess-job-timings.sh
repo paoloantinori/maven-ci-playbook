@@ -124,8 +124,16 @@ with open(path) as f:
         rows.append((name, d, conclusion))
 
 if not rows:
-    print('No jobs with valid start/complete timestamps found (all skipped or still running).')
-    sys.exit(0)
+    # Exit 1, not 0, and to stderr, not stdout. This is the same condition the
+    # multi-run path below treats as a data-collection failure (exit 1, stderr):
+    # every job lacked a usable start/complete timestamp. Finding no valid
+    # timestamps is a true answer about the run, but it is indistinguishable
+    # from a collection failure the way an empty gh-pr-list window was, so a
+    # caller checking exit status must not get a different answer depending on
+    # whether it passed --run or --runs. See TASK-29.
+    print('No jobs with valid start/complete timestamps found (all skipped or still running).',
+          file=sys.stderr)
+    sys.exit(1)
 
 rows.sort(key=lambda r: -r[1])
 print(f'{"JOB":<45} {"DURATION":>10} {"CONCLUSION":>12}')
