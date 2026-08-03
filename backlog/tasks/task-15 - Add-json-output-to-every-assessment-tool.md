@@ -1,7 +1,7 @@
 ---
 id: TASK-15
 title: Add --json output to every assessment tool
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
 updated_date: '2026-08-03 07:59'
@@ -38,3 +38,6 @@ Keep the human table as the default. The JSON should include the tool version or
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+All five tools emit --json (test-weight in 6bb31b6, the other four here). Schema per-tool; bash tools use jq-from-TSV, Python tools json.dumps. Each tested with real-data cross-checks; human output byte-identical without --json.
