@@ -4,7 +4,7 @@ title: >-
   Resolve assess-job-timings.sh exit-status asymmetry between single-run and
   multi-run mode
 milestone: M1 - Trustworthy measurements
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 08:42'
 labels: []
@@ -39,3 +39,6 @@ Note the gh stub harness in tests/ already has a scenario covering this exact co
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+Landed. Both modes now exit 1 on stderr for the no-valid-timestamps condition; the fixture README and golden test moved from observed-not-endorsed to endorsed.
