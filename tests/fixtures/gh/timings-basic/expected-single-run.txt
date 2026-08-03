@@ -1,0 +1,9 @@
+Job durations for run 5001 (owner/name, workflow=verify.yaml):
+
+JOB                                             DURATION   CONCLUSION
+----------------------------------------------------------------------
+Unit Tests / app                                  15m00s      success
+Build                                              5m00s      success
+Cancelled Job                                      1m00s    cancelled
+
+Sum of job durations (not wall clock, jobs may run in parallel): 21m00s

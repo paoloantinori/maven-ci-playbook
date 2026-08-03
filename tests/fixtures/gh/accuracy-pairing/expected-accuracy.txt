@@ -1,0 +1,39 @@
+Scanning for the 5 most recent completed runs of workflow 'verify.yaml' in owner/name...
+  control pattern: Unit Tests / 
+  shadow pattern:  Unit Tests \(Scalpel\) / 
+
+Runs listed:    5      (most recent of any status)
+Runs completed: 4      (success or failure)
+Runs sampled:   4      (asked for 5: the workflow has only 5 run(s) in this repo/branch, 4 of them completed)
+
+(! 1 invariant warning(s) -- counts below exclude the affected pairs)
+  - run 6003: two control jobs reduce to the same key 'dup' with conflicting conclusions (success then failure); dropping the pair so it isn't silently flattened into one. Check for duplicate shard names or narrow --control-pattern.
+
+RUN           PAIRS   MATCH  FALSE_NEG   NOISE
+------------------------------------------------
+6001              2       2          0       0
+6002              2       0          1       1
+6003              1       1          0       0
+6005              0   (no control/shadow pairs detected)
+
+=== Aggregate ===
+Runs sampled:         4
+  with pairs:         3
+  skipped (no pairs): 1
+Total pairs:          5
+  MATCH:              3
+  FALSE_NEGATIVE:     1
+  NOISE:              1
+  false-negative rate: 20.0%
+  noise rate:          20.0%
+
+FALSE_NEGATIVE is nonzero (1): disqualifying per
+playbook/03-experiments.md kill criteria ('Nonzero false negatives').
+Accuracy is not negotiable against a timing win; stop and investigate
+each case before promoting the shadow group.
+
+NOISE is nonzero (1, 20.0%).
+Root-cause it, don't average it: the case study's 'Full-lifetime noise
+tally' found a 46% noise rate was one fixable reactor-ordering bug (see
+case-studies/scalpel-affected-modules.md). A noise percentage without a
+mechanism is an open question, not a result.

@@ -1,0 +1,32 @@
+Classifying merged PRs in owner/name (limit=100, range=merged:>=2026-07-01)...
+
+PR      CLASS           TITLE
+--------------------------------------------------------------
+#101    HUB_AFFECTED    Fix hub logic in app
+#102    BENEFICIARY     Speed up the avro serde
+#103    CI_ONLY         Bump actions/checkout
+#104    NO_UNIT         Docs: fix a typo in the ADR
+#105    EMPTY_DIFF      Branch merged with no file changes
+#106    DROPPED(api)    Diff unavailable, not a rate limit
+#107    DROPPED(api)    Rate limited on every attempt
+#108    HUB_AFFECTED    Rate limited once, then served
+
+=== Summary ===
+PRs listed:         8
+PRs classified:     5
+PRs dropped:        3 (37.5% of listed)
+  api failure:      2 (gh pr diff failed; rate limits retried, other errors not)
+  empty diff:       1 (PR reported no changed files)
+Triggers unit tests: 4 (80%)
+  Hub-affected:  2 (hub's dependency closure touched, its tests always run)
+  Beneficiary:   1 (java change outside hub closure: a skip tool could help here)
+  CI-only:       1 (workflow files only: most skip tools fall back to full build)
+No unit trigger:   1 (UI, docs, etc.)
+
+!! 37.5% of listed PRs were dropped (threshold: 10%). The figure below is a
+!! share of the PRs that could be classified (5), not of the 8 listed in the
+!! requested window. Re-run once the dropped PRs can be fetched before treating it as a ceiling.
+
+Beneficiary share of classified: 20% -- this is the ceiling for
+module-level test-skipping techniques on this sample. Compare against the technique's
+implementation/maintenance cost before adopting.

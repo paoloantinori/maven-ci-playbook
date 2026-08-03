@@ -1,0 +1,11 @@
+Module test-file distribution for: @FIXTURE@
+Total test files: 2
+
+MODULE                            FILES    SHARE
+------------------------------------------------------------
+svc                                   2   100.0%
+
+=== Hub detection (threshold: 40%) ===
+HUB: svc holds 100.0% of test files (> 40% threshold).
+  Module-level affected-module detection has a low ceiling: any PR that
+  touches svc's dependency closure still runs most of the reactor's tests.

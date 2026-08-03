@@ -1,0 +1,28 @@
+{
+  "jobs": [
+    {
+      "databaseId": 90021,
+      "name": "Build",
+      "status": "completed",
+      "conclusion": "success",
+      "startedAt": "2026-08-01T11:00:00Z",
+      "completedAt": "2026-08-01T11:06:00Z"
+    },
+    {
+      "databaseId": 90022,
+      "name": "Unit Tests / app",
+      "status": "completed",
+      "conclusion": "failure",
+      "startedAt": "2026-08-01T11:06:00Z",
+      "completedAt": "2026-08-01T11:24:00Z"
+    },
+    {
+      "databaseId": 90023,
+      "name": "Failing Job",
+      "status": "completed",
+      "conclusion": "failure",
+      "startedAt": "2026-08-01T11:24:00Z",
+      "completedAt": "2026-08-01T11:26:00Z"
+    }
+  ]
+}

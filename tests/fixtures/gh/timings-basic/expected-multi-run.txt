@@ -1,0 +1,16 @@
+Scanning for the 6 most recent completed runs of workflow 'verify.yaml' in owner/name...
+
+Runs listed:    6      (most recent of any status)
+Runs completed: 3      (success or failure)
+Runs sampled:   3      (asked for 6: the workflow has only 6 run(s) in this repo/branch, 3 of them completed)
+
+JOB                                              N      MEAN       MIN       MAX    STDDEV
+------------------------------------------------------------------------------------------
+Unit Tests / app                                 2    16m30s    15m00s    18m00s     1m30s
+Build                                            2     5m30s     5m00s     6m00s     0m30s
+Failing Job                                      1     2m00s     2m00s     2m00s     0m00s
+Cancelled Job                                    1     1m00s     1m00s     1m00s     0m00s
+
+A job whose stddev is a large fraction of its mean is not safe to judge from a single
+run (see playbook/01-assess-first.md, measurement #4). Re-run any before/after comparison
+across enough samples that the delta clears the stddev, not just clears zero.

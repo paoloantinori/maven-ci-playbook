@@ -1,0 +1,13 @@
+Module test-file distribution for: @FIXTURE@
+Total test files: 6
+
+MODULE                            FILES    SHARE
+------------------------------------------------------------
+my module                             3    50.0%
+core                                  2    33.3%
+nested cat                            1    16.7%
+
+=== Hub detection (threshold: 40%) ===
+HUB: my module holds 50.0% of test files (> 40% threshold).
+  Module-level affected-module detection has a low ceiling: any PR that
+  touches my module's dependency closure still runs most of the reactor's tests.

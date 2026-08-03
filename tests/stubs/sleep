@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# tests/stubs/sleep -- instant sleep, so retry backoffs do not stall the suite.
+#
+# assess-pr-mix.sh backs off 5s then 10s before giving up on a rate-limited
+# `gh pr diff`, which would make one rate-limit scenario cost 15 seconds. This
+# stub sits in the same directory as the gh stub, so anything that puts that
+# directory first on PATH gets the fast sleep as well.
+#
+# The requested duration is still recorded to $GH_STUB_LOG when that is set, so
+# a test can assert the backoff sequence (5 then 10) without waiting for it.
+# Set TEST_STUB_REAL_SLEEP=1 to delegate to the real sleep instead.
+set -euo pipefail
+
+if [[ -n "${GH_STUB_LOG:-}" ]]; then
+  printf 'sleep %s\n' "$*" >>"$GH_STUB_LOG"
+fi
+
+if [[ "${TEST_STUB_REAL_SLEEP:-0}" == "1" ]]; then
+  for candidate in /bin/sleep /usr/bin/sleep; do
+    if [[ -x "$candidate" ]]; then
+      exec "$candidate" "$@"
+    fi
+  done
+  printf 'sleep-stub: no real sleep binary found\n' >&2
+  exit 64
+fi
+
+exit 0

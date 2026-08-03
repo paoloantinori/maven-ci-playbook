@@ -1,0 +1,15 @@
+gh pr list --repo owner/name --state merged --limit 100 --search merged:>=2026-07-01 --json number,title --jq ".[] | "\(.number)\t\(.title)""
+gh pr diff 101 --repo owner/name --name-only
+gh pr diff 102 --repo owner/name --name-only
+gh pr diff 103 --repo owner/name --name-only
+gh pr diff 104 --repo owner/name --name-only
+gh pr diff 105 --repo owner/name --name-only
+gh pr diff 106 --repo owner/name --name-only
+gh pr diff 107 --repo owner/name --name-only
+sleep 5
+gh pr diff 107 --repo owner/name --name-only
+sleep 10
+gh pr diff 107 --repo owner/name --name-only
+gh pr diff 108 --repo owner/name --name-only
+sleep 5
+gh pr diff 108 --repo owner/name --name-only

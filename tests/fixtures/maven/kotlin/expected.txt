@@ -1,0 +1,12 @@
+Module test-file distribution for: @FIXTURE@
+Total test files: 4
+
+MODULE                            FILES    SHARE
+------------------------------------------------------------
+kt-mod                                3    75.0%
+java-mod                              1    25.0%
+
+=== Hub detection (threshold: 40%) ===
+HUB: kt-mod holds 75.0% of test files (> 40% threshold).
+  Module-level affected-module detection has a low ceiling: any PR that
+  touches kt-mod's dependency closure still runs most of the reactor's tests.

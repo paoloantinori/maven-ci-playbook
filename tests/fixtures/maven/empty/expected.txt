@@ -1,0 +1,1 @@
+No test files found under @FIXTURE@. Check the layout assumptions in this script's header.
