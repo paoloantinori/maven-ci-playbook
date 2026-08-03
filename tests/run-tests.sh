@@ -72,6 +72,7 @@ passed=0
 failed=0
 skipped=0
 failed_names=()
+skipped_names=()
 
 for f in "${selected[@]}"; do
   name="$(basename "$f" .sh)"
@@ -80,13 +81,21 @@ for f in "${selected[@]}"; do
   status=$?
   case "$status" in
     0)  passed=$((passed + 1));  printf 'PASS %s\n\n' "$name" ;;
-    77) skipped=$((skipped + 1)); printf 'SKIP %s\n\n' "$name" ;;
+    77) skipped=$((skipped + 1)); skipped_names+=("$name")
+        printf 'SKIP %s\n\n' "$name" ;;
     *)  failed=$((failed + 1)); failed_names+=("$name")
         printf 'FAIL %s (exit %d)\n\n' "$name" "$status" ;;
   esac
 done
 
 printf '=== %d passed, %d failed, %d skipped\n' "$passed" "$failed" "$skipped"
+# Named, not just counted. A skip is not a pass, and "14 passed, 1 skipped" in a
+# log nobody scrolls through is how a case that has stopped running anywhere
+# keeps looking like coverage. .github/workflows/ci.yml reads these SKIP lines
+# back and puts them in the run summary for the same reason.
+if (( skipped > 0 )); then
+  printf 'skipped cases: %s\n' "${skipped_names[*]}"
+fi
 if (( failed > 0 )); then
   printf 'failed cases: %s\n' "${failed_names[*]}"
   exit 1
