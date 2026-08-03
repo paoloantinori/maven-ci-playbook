@@ -16,7 +16,7 @@
 # Usage:
 #   ./assess-pr-mix.sh --repo OWNER/NAME --config FILE [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit N]
 #
-# Config file (bash-sourced, see tools/pr-mix-config.example.conf):
+# Config file (parsed as data, NOT executed; see tools/pr-mix-config.example.conf):
 #   JAVA_PATTERNS   grep -E regex: paths that trigger your unit-test job(s).
 #   CI_PATTERNS     grep -E regex: paths that are CI/workflow config only.
 #   HUB_CLOSURE_PATTERNS
@@ -24,6 +24,15 @@
 #                   flagged by assess-test-weight.sh) dependency closure --
 #                   i.e. the modules whose change forces the hub's tests to
 #                   run under whatever affected-module tool you're evaluating.
+#
+#   Format: one KEY=VALUE per line, which is what the shipped example already
+#   looks like. Blank lines, lines whose first non-blank character is '#', and a
+#   trailing '# comment' after a value are ignored. The value may be
+#   single-quoted, double-quoted or bare, and in all three cases it is taken
+#   LITERALLY: no variable expansion, no command substitution, no backslash
+#   escapes, so a '$' or a backtick in a pattern is just that character. Only
+#   the three keys above are accepted; anything else is an error rather than a
+#   silent no-op.
 #
 # Classification per PR (mirrors classify-prs.sh's four buckets, generalized):
 #   HUB_AFFECTED = touches the hub's dependency closure (hub tests always run)
@@ -117,11 +126,119 @@ if [[ ! -f "$CONFIG" ]]; then
   exit 1
 fi
 
-# shellcheck source=/dev/null
-source "$CONFIG"
+# The config file is parsed, never executed. It used to be `source "$CONFIG"`,
+# which runs the whole file as bash with the invoking user's privileges. Its
+# actual content is three assignments of grep -E alternations, so it never
+# needed a shell interpreter, and "sourced" becomes arbitrary code execution the
+# moment a config comes from anywhere but the reader's own hands -- which this
+# repository actively invites by shipping tools/pr-mix-config.example.conf as a
+# starting point, and which gets worse if the tool is ever pointed at a config
+# carried in a pull request.
+#
+# Parsing also fixes a diagnostic. Under `source`, a mistyped key was simply a
+# variable nobody read, and the only symptom was the generic "config file must
+# set X" below, which says nothing about the file having contained something.
+# Here an unrecognised key is a hard error naming the line.
+CONFIG_KEYS=(JAVA_PATTERNS CI_PATTERNS HUB_CLOSURE_PATTERNS)
+declare -A CONFIG_VALUES=()
 
-for var in JAVA_PATTERNS CI_PATTERNS HUB_CLOSURE_PATTERNS; do
-  if [[ -z "${!var:-}" ]]; then
+config_error() {
+  local lineno="$1" reason="$2" line="$3"
+  echo "Error: $CONFIG line $lineno: $reason" >&2
+  echo "  $line" >&2
+  echo "Expected KEY=VALUE, with KEY one of: ${CONFIG_KEYS[*]}" >&2
+  echo "See tools/pr-mix-config.example.conf for the format." >&2
+  exit 1
+}
+
+parse_config() {
+  local lineno=0 line key rest known candidate
+  # Regexes live in variables because an unquoted variable on the right of =~ is
+  # the one form bash documents as "treated as a regex"; a literal pattern would
+  # need the quote characters backslash-escaped, and a backslash inside a
+  # bracket expression is exactly where that convention stops being portable.
+  #
+  # A trailing comment must be preceded by whitespace, because that is where
+  # bash puts the boundary too: in `KEY='a'#b` the '#' is an ordinary character
+  # and the value is `a#b`, while in `KEY='a' #b` it starts a comment. Treating
+  # the first form as a comment would hand back `a` where sourcing the file gave
+  # `a#b`, and a value that quietly differs from the old loader is the one
+  # outcome this rewrite is not allowed to produce. The unquoted branch keeps
+  # an embedded '#' for the same reason; only the quoted branches then reject
+  # `'a'#b` outright, as text after a closing quote that means nothing here.
+  local re_assign='^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$'
+  local re_single="^'([^']*)'([[:space:]]+#.*)?[[:space:]]*\$"
+  local re_double='^"([^"]*)"([[:space:]]+#.*)?[[:space:]]*$'
+  local re_bare="^([^[:space:]\"']*)([[:space:]]+#.*)?[[:space:]]*\$"
+
+  # `|| [[ -n "$line" ]]` so a final line with no trailing newline is still read.
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    lineno=$((lineno + 1))
+    # A CRLF file would otherwise carry the CR into the pattern, where it
+    # matches nothing and is invisible in every message that quotes it back.
+    line="${line%$'\r'}"
+
+    if [[ "$line" =~ ^[[:space:]]*$ ]]; then
+      continue
+    fi
+    if [[ "$line" =~ ^[[:space:]]*# ]]; then
+      continue
+    fi
+
+    if ! [[ "$line" =~ $re_assign ]]; then
+      config_error "$lineno" "not a KEY=VALUE assignment" "$line"
+    fi
+    key="${BASH_REMATCH[1]}"
+    rest="${BASH_REMATCH[2]}"
+
+    known=""
+    for candidate in "${CONFIG_KEYS[@]}"; do
+      if [[ "$candidate" == "$key" ]]; then
+        known=1
+        break
+      fi
+    done
+    if [[ -z "$known" ]]; then
+      config_error "$lineno" "unrecognised key '$key'" "$line"
+    fi
+
+    # Quoting is honoured but never interpreted: whichever form is used, the
+    # captured text is the value verbatim. That is what a grep -E alternation
+    # wants, and it is why a config can no longer smuggle in an expansion.
+    case "$rest" in
+      "'"*)
+        if ! [[ "$rest" =~ $re_single ]]; then
+          config_error "$lineno" "unterminated or malformed single-quoted value" "$line"
+        fi
+        ;;
+      '"'*)
+        if ! [[ "$rest" =~ $re_double ]]; then
+          config_error "$lineno" "unterminated or malformed double-quoted value" "$line"
+        fi
+        ;;
+      *)
+        if ! [[ "$rest" =~ $re_bare ]]; then
+          config_error "$lineno" "unquoted value contains a quote or unexpected trailing text" "$line"
+        fi
+        ;;
+    esac
+    # A repeated key takes the last assignment, which is what sourcing the file
+    # did and is the only behaviour an existing config could depend on.
+    CONFIG_VALUES["$key"]="${BASH_REMATCH[1]}"
+  done < "$CONFIG"
+}
+
+parse_config
+
+# Assigned unconditionally, so an exported JAVA_PATTERNS in the caller's
+# environment cannot stand in for one the config file never set. Under `source`
+# it could, and the "must set" check below would have passed on it.
+JAVA_PATTERNS="${CONFIG_VALUES[JAVA_PATTERNS]-}"
+CI_PATTERNS="${CONFIG_VALUES[CI_PATTERNS]-}"
+HUB_CLOSURE_PATTERNS="${CONFIG_VALUES[HUB_CLOSURE_PATTERNS]-}"
+
+for var in "${CONFIG_KEYS[@]}"; do
+  if [[ -z "${!var}" ]]; then
     echo "Error: config file must set $var (see tools/pr-mix-config.example.conf)" >&2
     exit 1
   fi
@@ -142,7 +259,7 @@ UNIT_TRIGGER="$JAVA_PATTERNS|$CI_PATTERNS"
 #
 # Matched against /dev/null: an empty file cannot match, so the status is 1 for
 # any valid pattern and 2 for a broken one, with no pipeline to confuse it.
-for var in JAVA_PATTERNS CI_PATTERNS HUB_CLOSURE_PATTERNS UNIT_TRIGGER; do
+for var in "${CONFIG_KEYS[@]}" UNIT_TRIGGER; do
   grep_rc=0
   grep_msg=$(grep -E "${!var}" /dev/null 2>&1 >/dev/null) || grep_rc=$?
   if (( grep_rc > 1 )); then
@@ -280,10 +397,24 @@ while IFS=$'\t' read -r pr title; do
   printf "%-7s %-15s %s\n" "#$pr" "$class" "${title:0:60}"
 done < "$prfile"
 
+# Every percentage below goes through awk, never through $(( c * 100 / t )).
+# Bash integer division truncates, so 7 of 40 printed as 17% instead of 17.5%
+# and 1 of 40 as 2%, always downward. The number that suffers most is the
+# beneficiary share, which a human reads against an adoption threshold, and the
+# truncation also made it impossible for this tool to reproduce the worked
+# example in playbook/01-assess-first.md (52.5%, 20.0%, 27.5%). The three
+# sibling tools all format to one decimal; this is assess-test-weight.sh's
+# idiom, LC_ALL=C included. The locale pin is load-bearing rather than
+# decorative: under a comma-decimal locale a POSIX-mode awk prints "17,5", which
+# no downstream reader parses as a number, and that has already flipped a
+# verdict elsewhere in this repository.
+pct_of() {
+  LC_ALL=C awk -v c="$1" -v t="$2" 'BEGIN { printf "%.1f", (t > 0) ? (c * 100.0 / t) : 0 }'
+}
+
 count_unit=$((count_hub_affected + count_beneficiary + count_ci_only))
 count_dropped=$((count_dropped_api + count_dropped_empty))
-drop_rate=$(LC_ALL=C awk -v d="$count_dropped" -v l="$count_listed" \
-  'BEGIN { printf "%.1f", (l > 0) ? (d * 100.0 / l) : 0 }')
+drop_rate=$(pct_of "$count_dropped" "$count_listed")
 
 echo ""
 echo "=== Summary ==="
@@ -295,11 +426,11 @@ if [[ "$count_dropped" -gt 0 ]]; then
   echo "  empty diff:       $count_dropped_empty (PR reported no changed files)"
 fi
 if [[ "$total" -gt 0 ]]; then
-  echo "Triggers unit tests: $count_unit ($(( count_unit * 100 / total ))%)"
-  echo "  Hub-affected:  $count_hub_affected (hub's dependency closure touched, its tests always run)"
-  echo "  Beneficiary:   $count_beneficiary (java change outside hub closure: a skip tool could help here)"
-  echo "  CI-only:       $count_ci_only (workflow files only: most skip tools fall back to full build)"
-  echo "No unit trigger:   $count_no_unit (UI, docs, etc.)"
+  echo "Triggers unit tests: $count_unit ($(pct_of "$count_unit" "$total")%)"
+  echo "  Hub-affected:  $count_hub_affected ($(pct_of "$count_hub_affected" "$total")%, hub's dependency closure touched, its tests always run)"
+  echo "  Beneficiary:   $count_beneficiary ($(pct_of "$count_beneficiary" "$total")%, java change outside hub closure: a skip tool could help here)"
+  echo "  CI-only:       $count_ci_only ($(pct_of "$count_ci_only" "$total")%, workflow files only: most skip tools fall back to full build)"
+  echo "No unit trigger:   $count_no_unit ($(pct_of "$count_no_unit" "$total")%, UI, docs, etc.)"
   echo ""
   if [[ "$(LC_ALL=C awk -v r="$drop_rate" -v w="$DROP_RATE_WARN_PCT" 'BEGIN { print (r > w) ? "warn" : "ok" }')" == "warn" ]]; then
     echo "!! ${drop_rate}% of listed PRs were dropped (threshold: ${DROP_RATE_WARN_PCT}%). The figure below is a"
@@ -307,7 +438,7 @@ if [[ "$total" -gt 0 ]]; then
     echo "!! requested window. Re-run once the dropped PRs can be fetched before treating it as a ceiling."
     echo ""
   fi
-  echo "Beneficiary share of classified: $(( count_beneficiary * 100 / total ))% -- this is the ceiling for"
+  echo "Beneficiary share of classified: $(pct_of "$count_beneficiary" "$total")% -- this is the ceiling for"
   echo "module-level test-skipping techniques on this sample. Compare against the technique's"
   echo "implementation/maintenance cost before adopting."
 else

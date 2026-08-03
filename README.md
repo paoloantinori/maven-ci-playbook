@@ -138,7 +138,57 @@ skills/
 backlog/                   Task tracking (Backlog.md), definition-of-done wired to
                             /simplify + /code-review
 .github/workflows/ci.yml   Lint gate: bash -n, shellcheck, no-em-dash check on docs
+SECURITY.md                What the tools access, threat model, how to report
 ```
+
+## Security and permissions
+
+This repository asks you to run shell scripts against your own repository with
+your own `gh` credentials, so here is what they do, in short. `SECURITY.md` has
+the long version, including the commands that reproduce every claim below rather
+than asking you to take it on trust.
+
+**What they read.** Three of the tools call `gh`, and between them they issue
+exactly four commands: `gh pr list` and `gh pr diff --name-only`
+(`assess-pr-mix.sh`), and `gh run list` and `gh run view --json jobs`
+(`assess-job-timings.sh` and `assess-experiment-accuracy.sh`, both through
+`tools/lib/gh-runs.sh`). That is merged PR numbers, titles and changed-file
+paths, plus workflow run and job metadata. There is no `gh api` call anywhere.
+`assess-test-weight.sh` is a `find` over a local checkout and needs no
+credentials at all; `assess-dependency-closure.sh` drives Maven and likewise
+never calls `gh`.
+
+**What they need.** Read access to the pull requests and the Actions run history
+of the repository you point them at, which on a fine-grained token is the
+"Pull requests" and "Actions" permissions at read level. Note that a classic
+token has no read-only equivalent for a private repository: `repo` grants write
+as well, so the credential `gh` already holds is probably broader than these
+tools use. The tools never read, print or store a token; authentication is
+entirely `gh`'s.
+
+**What they never do.** No `gh` command in any tool writes to GitHub. No tool
+contains `curl`, `wget` or any other outbound client, and nothing is sent
+anywhere. Scratch space comes from `mktemp` and is removed in an `EXIT` trap,
+including on error paths. The one exception is `assess-dependency-closure.sh`,
+which runs `mvn validate` and `mvn dependency:tree` in your checkout: Maven
+resolves artifacts into your local repository (`~/.m2/repository` by default),
+so that tool does write there. It asks for nothing past `validate`, which on a
+plain reactor leaves the checkout itself untouched, though what `validate` runs
+is the measured project's business and not something this tool controls.
+
+**The `assess-pr-mix.sh` config file is input, not code.** It is parsed as
+`KEY=VALUE` lines against an allowlist of three keys, with values taken
+literally and any unrecognised key rejected. It used to be loaded with `source`,
+which executed it as bash with your privileges. A config someone hands you can
+now give you wrong numbers, which is bad enough, but it cannot run commands.
+
+**Threat model.** These are assessment tools for a human to run against a
+repository they already have access to, and to read the output of themselves.
+They are not CI gates and are not built to be handed untrusted input: arguments
+and the config file are trusted as far as the person typing them is. Note also
+that running `assess-dependency-closure.sh` against a repository means running
+that repository's Maven build configuration, which is inherent to measuring a
+reactor and not something the tool can defend against.
 
 ## Origin
 
