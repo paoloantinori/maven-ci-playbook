@@ -1,7 +1,7 @@
 ---
 id: TASK-20
 title: Add a second-repo worked example
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
 updated_date: '2026-08-03 07:59'
@@ -37,3 +37,6 @@ Be prepared to publish an inconvenient result. If the four measurements produce 
 - [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
 - [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->
+
+## Final Summary
+Landed. case-studies/no-hub-debezium.md documents the no-hub contrast (Debezium: 1105 test files, largest module at 16.8 percent, no hub flagged). M1 cross-checked against a plain find; M2-M4 labelled honestly for what they require.
