@@ -1,0 +1,27 @@
+# Local agent and session scratch. `.remember/` was previously untracked only
+# because of a nested .gitignore inside the directory itself, which disappears
+# the moment the directory is recreated. Ignore it from the root instead.
+.remember/
+
+# Editors
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+\#*\#
+.\#*
+
+# OS noise
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+
+# Test output. The current harness allocates its scratch space with `mktemp -d`
+# outside the working tree, so nothing here exists yet; these entries cover a
+# runner that later writes its results inside the repo.
+tests/tmp/
+tests/out/
+*.log

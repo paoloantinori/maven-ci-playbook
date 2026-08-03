@@ -33,10 +33,14 @@ improvements (splitting the hub's own test suite into faster parallel shards), w
 is orthogonal to affected-module detection and pays off regardless of what the rest
 of the reactor looks like.
 
-**Worked example (Apicurio Registry, corrected 2026-08-01 -- see note below):**
+**Worked example (Apicurio Registry, measured 2026-08-03 against `origin/main` at
+`4cc70df7` -- see the tooling note below for the earlier, superseded reading):**
 
 ```
 $ ./tools/assess-test-weight.sh /path/to/apicurio-registry
+Module test-file distribution for: /path/to/apicurio-registry
+Total test files: 625
+
 MODULE                            FILES    SHARE
 ------------------------------------------------------------
 app                                 304    48.6%
@@ -44,18 +48,18 @@ integration-tests                   101    16.2%
 schema-util                          58     9.3%
 operator                             54     8.6%
 ...
-serdes                                10     1.6%
+serdes                               10     1.6%
 ...
 === Hub detection (threshold: 40%) ===
 HUB: app holds 48.6% of test files (> 40% threshold).
 ```
 
 `app` alone holds just under half the reactor's test files (625 total across 20
-top-level modules). This single number predicts most of what follows in
-Measurement 2 and in `case-studies/scalpel-affected-modules.md`: any technique whose
-ceiling is "skip the hub's tests when the hub itself is untouched" is capped well
-below its headline number, because so much of the reactor exists to be exercised by
-the hub.
+top-level modules, as of 2026-08-03). This single number predicts most of what
+follows in Measurement 2 and in `case-studies/scalpel-affected-modules.md`: any
+technique whose ceiling is "skip the hub's tests when the hub itself is untouched"
+is capped well below its headline number, because so much of the reactor exists to
+be exercised by the hub.
 
 **Tooling note:** an earlier draft of this measurement reported 615 files across 19
 modules, missing `serdes/` (10 test files) entirely. Two bugs compounded: (1) the
@@ -68,7 +72,26 @@ false even when a match exists, because `grep -q` exits on the first match, `fin
 gets SIGPIPE while still traversing, and `pipefail` reports that as the pipeline's
 (non-zero) exit status. `tools/assess-test-weight.sh` now uses `find ... -print
 -quit` for existence checks instead of piping into `grep -q`, which sidesteps the
-interaction entirely. Both numbers above are the corrected, re-measured output.
+interaction entirely.
+
+A third defect was fixed after that correction shipped: the tool walked only the
+directories *under* the reactor root, so test files in the root module's own
+`src/test/**` were counted in neither the rows nor the denominator. That is the same
+failure mode as the depth cap, one level up. Because every SHARE is a fraction of
+the total, a short denominator inflates every module's share and can flip the hub
+verdict on a reactor whose root is a real module rather than an aggregator. Apicurio
+Registry's root is a pure aggregator (`<packaging>pom</packaging>`, no `src/`
+directory at all), so this fix moved nothing here: re-running the fixed tool on
+2026-08-03 reproduced 625 files across 20 modules and `app` at 48.6%, unchanged.
+That is a confirmation of the numbers above, not a third reading of them. On a
+reactor whose root does hold tests, expect it to change every share.
+
+The history is worth keeping for what the arithmetic shows about how a wrong figure
+propagates. `app`'s own count was never wrong: it was 304 files at every stage. The
+615-era share of 49.4% is exactly 304/615, and the corrected 48.6% is exactly
+304/625. A single missing category in the denominator moved a headline percentage
+without touching the module it described, which is why the fix is a re-derivation
+from the raw counts rather than an edit to the percentage.
 
 ## Measurement 2: module dependency closure shape, including profile-activated deps
 
@@ -84,10 +107,12 @@ affected-module tools, and profile-activated dependencies (e.g. a `-Dfull` profi
 that adds otherwise-dormant modules to the reactor) change the graph shape depending
 on which profile CI invokes.
 
-**How:** there is no single script for this in `tools/` (the shape is project-
-specific enough that a `mvn dependency:tree` per module, or the affected-module
-tool's own dry-run/report mode, is the right instrument) -- but the questions to
-answer are fixed:
+**How:** `tools/assess-dependency-closure.sh <repo-root> [--hub MODULE] [--profile
+SPEC]`. It wraps `mvn dependency:tree -Dscope=test -pl <hub> -am` plus the two `mvn
+validate` runs whose "Reactor Build Order" blocks give the module counts, and keeps
+direct, test-scope and transitive members in separate lists. An affected-module
+tool's own dry-run/report mode answers the same questions if you already run one.
+Either way the questions are fixed:
 1. Which modules does the hub `test`-scope depend on, not just `compile`-scope?
 2. Does a build profile (release profile, `-Dfull`, a native-image profile) add
    modules or dependencies that aren't visible in the default reactor?
@@ -99,9 +124,11 @@ affected-module tool's *skip* set shrinks to whatever's left outside the closure
 and Measurement 3 tells you how often PRs land there.
 
 **Worked example, re-derived live (Apicurio Registry, `mvn dependency:tree
--Dscope=test -pl app -am`, 2026-08-01) -- distinguishing direct, transitive, and
-test-scope precisely, because the closure's *shape* is exactly the thing that
-determines an affected-module tool's skip set:**
+-Dscope=test -pl app -am`, first derived by hand 2026-08-01 and re-derived
+2026-08-03 with `tools/assess-dependency-closure.sh`, which moved four figures in
+this section -- see "Figures corrected" at the end of it) --
+distinguishing direct, transitive, and test-scope precisely, because the closure's
+*shape* is exactly the thing that determines an affected-module tool's skip set:**
 
 - **Direct `compile`-scope `io.apicurio` deps of `app`:** `common`,
   `schema-util-provider`, `contracts-rules`, `config-definitions`, `config-index`,
@@ -109,16 +136,19 @@ determines an affected-module tool's skip set:**
   at `provided` scope).
 - **`schema-util-*` is transitive, not direct, and only one edge wide.** `app`
   declares exactly one direct dependency into that family --
-  `schema-util-provider` -- which itself pulls in the other 13 `schema-util-*`
+  `schema-util-provider` -- which itself pulls in the other 14 `schema-util-*`
   artifacts (common, json, protobuf, asyncapi, avro, graphql, kconnect, openapi,
-  openrpc, wsdl, xml, xsd, iceberg, thrift) transitively. A PR that touches
-  `schema-util-provider` itself lands the same as a direct-dependency change; a PR
-  that touches one of the 13 leaves is one hop further down the graph, but Maven
-  (and any affected-module tool walking it) still marks `app` affected either way.
-- **`schema-resolver` is transitive, at `test` scope, three hops down.** It is not a
+  openrpc, wsdl, xml, xsd, iceberg, thrift) transitively, each of them two hops from
+  `app`. A PR that touches `schema-util-provider` itself lands the same as a
+  direct-dependency change; a PR that touches one of the 14 leaves is one hop
+  further down the graph, but Maven (and any affected-module tool walking it) still
+  marks `app` affected either way.
+- **`schema-resolver` is transitive, at `test` scope, four hops down.** It is not a
   direct dependency of `app` at all. It arrives via
   `avro-serde-kafka` (test) -> `serde-kafka-common` -> `serde-common` ->
-  `schema-resolver`.
+  `schema-resolver`. That chain is four POM edges, counting the first one out of
+  `app` itself; it is the deepest member of the closure, and every module on it is
+  at `test` scope.
 - **`java-sdk` (and `v2-java-sdk`) are `test`-scope**, not `compile`-scope --
   confirmed directly in `app/pom.xml`, not inferred. A `compile`-scope-only read of
   the closure would miss both entirely.
@@ -131,12 +161,29 @@ determines an affected-module tool's skip set:**
   part of the default reactor (see module counts below) but nothing in `app` depends
   on it.
 - **Default reactor: 57 modules. `-Dfull`: 67 modules** -- both counted directly from
-  `./mvnw validate`'s "Reactor Build Order" output (not from a module-count estimate),
-  confirming the `-Dfull` profile activates 10 additional modules (`cli`, `distro`
-  and its two sub-modules, `docs` and its two sub-modules, `go-sdk`, `mcp`, and the
-  `operator` family -- the exact additions vary by which profile-gated block a given
-  module's `<module>` entry sits in; the two counts themselves are what matters for
-  Measurement 2).
+  `./mvnw validate`'s "Reactor Build Order" output (not from a module-count estimate).
+  The 10 modules `-Dfull` adds, obtained 2026-08-03 by diffing the two build orders
+  rather than by reading the root POM: `go-sdk`, `mcp`, the four `operator` modules
+  (`operator` and its `model`, `controller`, `olm-tests` children),
+  `console-plugin/backend`, and `utils/exportConfluent`, `utils/extra-tests`,
+  `utils/flink`.
+
+**Read the build orders, not the profile's `<module>` list.** An earlier version of
+that bullet named `cli`, `distro` and its two sub-modules, and `docs` and its two
+sub-modules among the additions. All seven are in the *default* reactor, and the
+mistake is instructive because the root POM appears to say otherwise. Apicurio
+Registry's `full` profile lists 23 modules, and 16 of them are also listed by a
+`non-essential` profile whose activation is `<property><name>!local</name></property>`,
+so `non-essential` is on unless you pass `-Dlocal` and those 16 are in the default
+reactor already. Maven builds each module once, so `-Dfull` adds only the 7
+`<module>` entries unique to it, which expand to 10 reactor modules once the
+`operator` aggregator's three children are counted. Read the profile block and you
+get 23 or 7; the answer is 10, and only diffing two "Reactor Build Order" outputs
+hands it to you directly. The general form: a `<module>` may be listed by more than
+one profile, and a profile may be activated by the *absence* of a property, so
+neither the overlap nor the activation is visible in the profile block you happen to
+be reading. Count the reactor twice, once per invocation you care about, and
+subtract.
 
 **Historical snapshot, kept for the record (Discussion #8364, stress-tested against
 a since-changed reactor state):** *"`app` `test`-scope depends on all Kafka/NATS/
@@ -153,12 +200,56 @@ is normal for an active repository.
 a discussion comment, a research note, even this playbook's own prior draft, is a
 snapshot with a timestamp, not a live view. Before citing a dependency-closure claim
 in an assessment report, re-derive it against the actual checkout you're assessing
-(`dependency:tree`, or the affected-module tool's own report mode) rather than
-trusting a description of the graph from even a few months back. The structural
-*conclusion* here didn't change (the closure is still narrow relative to the
-reactor, `schema-validation` is still fully outside it, the hub's `test`-scope edges
-still pull in the serde family) -- but two specific factual claims inside it did, and
-only re-measuring caught that.
+(`tools/assess-dependency-closure.sh`, or the affected-module tool's own report
+mode) rather than trusting a description of the graph from even a few months back.
+The structural *conclusion* here didn't change: `schema-validation` is still fully
+outside the closure, the hub's `test`-scope edges still pull in the serde family,
+and an affected-module tool is still disqualified on this repo. The stated reason
+did change, and it inverted. **`app`'s closure is not narrow. Measured 2026-08-03 it
+is 41 of the 57 default-reactor modules, 71.9%, and 41 of 67 with `-Dfull` active,
+61.2%; only 26 modules of the `-Dfull` reactor sit outside it at all.** That is the
+*disqualifying* cell of the decision table below, "hub's closure covers most of the
+reactor", not the qualifying one next to it. Measurement 3 then puts the genuine
+beneficiary share, a source change confined to those outside modules, at 0% of its
+sample. The verdict this section reaches was right; the sentence that used to
+justify it said the opposite of what the graph does.
+
+**Figures corrected (2026-08-03).** `tools/assess-dependency-closure.sh` was pointed
+at the checkout this section describes and disagreed with the section in four places.
+All four are corrected above; the superseded readings are recorded here rather than
+quietly dropped, on the standard that `playbook/03-experiments.md` sets in "When your
+own published number fails the audit".
+
+1. *"The closure is still narrow relative to the reactor"* was refuted, not adjusted.
+   It is 41 of 57, 71.9%. This is the one that mattered: it is the sentence a reader
+   takes away, and it argued the qualifying case while every number in the section
+   argued the disqualifying one. No count published here ever supported it.
+2. The `-Dfull` enumeration was stale, and wrong in a way the root POM invites; see
+   the build-order note above. The counts themselves, 57 and 67, were right at every
+   stage and are unchanged.
+3. `schema-resolver` was called three hops. The chain printed on the same bullet has
+   four edges.
+4. `schema-util-provider` was said to pull in "the other 13" artifacts. The
+   parenthetical on the next line lists 14 names, and `schema-util/` holds 15 module
+   directories: `util-provider` plus those 14.
+
+Errors 3 and 4 needed no tooling to find. In both cases the numeral contradicted the
+material printed beside it, in the same bullet. That is worth noticing about a
+document of this kind: a figure that nothing recomputes drifts away from the text
+around it, and the drift surfaces as internal inconsistency well before anyone re-runs
+the measurement. Error 1 is the sharper lesson. This section's own advice is to
+re-derive against the checkout instead of trusting a description of the graph, and the
+sentence that got it wrong is the one summarizing that advice.
+
+**Provenance of the figures above.** One run of `tools/assess-dependency-closure.sh
+<repo> --profile -Dfull` on 2026-08-03, against a checkout at `608f10bd7`, which is
+`origin/main`'s `4cc70df77` (the commit Measurement 1 used) plus two integration-test
+source files and no POM changes. That run exits 2 by design: `dependency:tree` cannot
+read the POMs of `com.github.jknack:handlebars` and `handlebars-helpers`, so it
+declares the closure a lower bound rather than let a silently truncated tree pass as
+final. The manual check the tool prescribes for that case was run here. Neither POM
+declares an `io.apicurio` dependency, so no reactor module is hidden beneath them and
+41 is the closure, not a floor.
 
 ## Measurement 3: PR mix over a real window, against your repo's actual CI path filters
 
@@ -200,6 +291,29 @@ the full arc.
 
 A smaller re-run of the tool against 15 PRs from 2026-07-20 onward reproduced the
 same pattern: 7 `HUB_AFFECTED`, 2 `CI_ONLY`, 6 `NO_UNIT`, **0 `BENEFICIARY`**.
+
+**Correction to the shipped config, not to the table above (2026-08-03):**
+`tools/pr-mix-config.example.conf` shipped a hand-transcribed
+`HUB_CLOSURE_PATTERNS` that did not describe `app`'s closure. Re-deriving it with
+`tools/assess-dependency-closure.sh` found 13 of the 41 closure members
+unmatched, including the whole Kafka and Pulsar serde family that the config's
+own comment had asserted was *outside* the closure. **The percentages above do
+not move.** The 40-PR sample contains zero `serdes/` source PRs, which is exactly
+what the paragraph above records about its `BENEFICIARY` set (all 8 were CI or
+dependency-bump changes), so no PR in it lands on a member the old pattern
+missed. That sample was not re-run; what makes it unaffected is its own recorded
+breakdown.
+
+Anyone who re-ran the tool with the shipped config over a *different* window had
+no such protection, and the error ran in the dangerous direction. An unmatched
+closure member classifies `BENEFICIARY` rather than `HUB_AFFECTED`, which inflates
+the beneficiary share, and the beneficiary share is the number the decision table
+below uses to decide adoption. A config defect on this line therefore argues for
+adopting a technique the measurement should disqualify. The config is now
+generated from the measured closure instead of transcribed out of it, and it
+carries the full before-and-after, including the two members the old pattern
+matched only by an unanchored-substring accident and the one module outside the
+closure that it over-matched the same way.
 
 ## Measurement 4: baseline per-job timings, with variance awareness
 

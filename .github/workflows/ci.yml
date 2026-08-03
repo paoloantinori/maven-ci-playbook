@@ -1,9 +1,20 @@
 name: CI
 
+# Every branch, not just main. A feature branch that has been pushed but has no
+# pull request open yet used to produce no run at all, which meant a series of
+# commits could sit on the remote with zero CI evidence behind them while every
+# gate passed locally. '**' rather than '*' because '*' does not match a ref
+# containing a slash, and this repository's branches are named backlog/<thing>.
+# Tags are deliberately not covered: nothing here is release-gated.
+#
+# A same-repo pull request therefore runs this workflow twice, once for the
+# branch tip and once for the pull_request merge result. That is accepted
+# rather than deduplicated, and the reasoning is recorded in CONTRIBUTING.md
+# under "Linting and CI".
 on:
   push:
     branches:
-      - main
+      - '**'
   pull_request:
 
 permissions:
@@ -11,23 +22,71 @@ permissions:
 
 jobs:
   lint:
-    name: Lint tools and docs
+    name: Lint tools, tests and docs
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The file list is discovered with find rather than written as a glob.
+      # `tools/*.sh` silently excluded tools/lib/gh-runs.sh for as long as that
+      # file existed, and a glob cannot report the files it did not match. find
+      # picks up any new subdirectory under tools/ or tests/ on its own.
+      # tests/stubs/ holds executables meant to be found on PATH as `gh` and
+      # `sleep`, so they carry no .sh suffix and are matched by path instead.
       - name: Bash syntax check
         run: |
-          for f in tools/*.sh; do bash -n "$f"; done
+          mapfile -t files < <(find tools tests -type f \
+            \( -name '*.sh' -o -path 'tests/stubs/*' \) | sort)
+          (( ${#files[@]} > 0 )) || { echo 'no shell scripts found' >&2; exit 1; }
+          printf 'checking %d files\n' "${#files[@]}"
+          for f in "${files[@]}"; do bash -n "$f"; done
 
       - name: Shellcheck
         run: |
-          shellcheck -S warning tools/*.sh
+          # Deliberately not version-pinned. See CONTRIBUTING.md,
+          # "Linting and CI", for the decision and what would reverse it.
+          # Printing the version first makes a runner-image upgrade an
+          # attributable change in the findings rather than a silent one.
+          shellcheck --version
+          # Default severity: no -S downgrade, so info and style findings fail
+          # the build too. Everything passes at this level today, which is what
+          # makes the strict setting free to adopt and worth keeping.
+          # -x follows the `source=` directives (resolved via .shellcheckrc's
+          # source-path=SCRIPTDIR), so the shared libraries are checked in the
+          # context that actually sources them.
+          mapfile -t files < <(find tools tests -type f \
+            \( -name '*.sh' -o -path 'tests/stubs/*' \) | sort)
+          (( ${#files[@]} > 0 )) || { echo 'no shell scripts found' >&2; exit 1; }
+          printf 'checking %d files\n' "${#files[@]}"
+          shellcheck -x "${files[@]}"
 
       - name: No em-dash in prose
         run: |
           if grep -rP '\x{2014}' --include='*.md' .; then
             echo 'em-dash found in prose' >&2; exit 1
           fi
+
+  test:
+    name: Tool regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # No secrets, no credentials and no network: every gh call is served by
+    # tests/stubs/gh from committed fixtures, so this runs on every pull request
+    # including one from a fork.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The suite depends on bash, jq and python3 and nothing else. Printing
+      # them makes a runner-image upgrade an attributable change the same way
+      # the shellcheck version does.
+      - name: Interpreter versions
+        run: |
+          bash --version | head -1
+          jq --version
+          python3 --version
+
+      - name: Run the regression suite
+        run: ./tests/run-tests.sh

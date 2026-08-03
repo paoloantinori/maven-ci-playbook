@@ -235,8 +235,11 @@ Mirrors the source command's own false-positive list, adapted to this domain:
 - **A technique is not disqualified (or qualified) by hearsay.** "Scalpel worked for
   Quarkus" or "we tried this at my last job" is not a basis for a verdict at any
   confidence level. Only a Step 3 measurement on *this* repo counts.
-- **A hub claim needs a percentage, not an impression.** "app seems big" is not a
-  finding; "app holds 48.6% of test files against Agent A's 40% threshold" is.
+- **A hub claim needs a percentage, not an impression, and a date.** "app seems big"
+  is not a finding; "app holds 48.6% of test files (304 of 625) against Agent A's 40%
+  threshold, measured 2026-08-03" is. The date is not decoration: the same figure read
+  49.4% before a denominator bug in the tool was fixed, and a reactor's test weight
+  drifts as modules are added (see `playbook/01-assess-first.md`'s tooling note).
 - **PR-mix needs the repo's real path filters, not defaults.** A Measurement C run
   against `tools/pr-mix-config.example.conf` unmodified, or against invented generic
   patterns, is measuring nothing about the target repo. It must use Step 2's

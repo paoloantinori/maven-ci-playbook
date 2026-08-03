@@ -1,0 +1,16 @@
+{
+  "jobs": [
+    { "databaseId": 1, "name": "Unit Tests / core", "status": "completed", "conclusion": "failure" },
+    { "databaseId": 2, "name": "Unit Tests (Scalpel) / core", "status": "completed", "conclusion": "success" },
+    { "databaseId": 3, "name": "Unit Tests / util", "status": "completed", "conclusion": "success" },
+    { "databaseId": 4, "name": "Unit Tests (Scalpel) / util", "status": "completed", "conclusion": "failure" },
+    { "databaseId": 5, "name": "Unit Tests / lonely", "status": "completed", "conclusion": "success" },
+    { "databaseId": 6, "name": "Unit Tests (Scalpel) / orphan", "status": "completed", "conclusion": "success" },
+    { "databaseId": 7, "name": "Unit Tests / skippy", "status": "completed", "conclusion": "skipped" },
+    { "databaseId": 8, "name": "Unit Tests (Scalpel) / skippy", "status": "completed", "conclusion": "success" },
+    { "databaseId": 9, "name": "Unit Tests / cancel", "status": "completed", "conclusion": "cancelled" },
+    { "databaseId": 10, "name": "Unit Tests (Scalpel) / cancel", "status": "completed", "conclusion": "cancelled" },
+    { "databaseId": 11, "name": "Unit Tests / nullish", "status": "queued", "conclusion": null },
+    { "databaseId": 12, "name": "Unit Tests (Scalpel) / nullish", "status": "completed", "conclusion": "success" }
+  ]
+}

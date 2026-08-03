@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# tests/stubs/gh -- offline stand-in for the GitHub CLI.
+#
+# Put this directory first on PATH and the three gh-driven tools run with no
+# network, no credentials and no repository. The stub holds no canned data of
+# its own: it dispatches on the gh subcommand and replays files from the
+# scenario directory named by $GH_STUB_DIR, so adding a scenario is adding a
+# file rather than adding a code path here.
+#
+# Environment:
+#   GH_STUB_DIR    (required) scenario directory, e.g. tests/fixtures/gh/pr-mix-basic
+#   GH_STUB_LOG    (optional) append one line per invocation, for asserting
+#                  call counts and retry backoff
+#   GH_STUB_STATE  (optional) directory holding per-PR attempt counters for
+#                  multi-attempt scenarios; defaults to $TMPDIR/gh-stub-state.
+#                  Point it at a fresh directory per test and delete it after,
+#                  or a retry scenario will resume where the last run left off.
+#
+# Files read from $GH_STUB_DIR:
+#   pr-list.json                JSON array for `gh pr list --json ...`
+#   pr-list.err                 used INSTEAD of pr-list.json when that file is
+#                               absent: stderr for the listing, exit 1, which is
+#                               how gh answers a bad repo, an expired token or a
+#                               search qualifier GitHub rejects. The same .err
+#                               fallback applies to run-list.json.
+#   pr-diff/<pr>.out            stdout for `gh pr diff <pr> --name-only`, exit 0
+#                               (an empty file is the empty-diff scenario)
+#   pr-diff/<pr>.err            stderr for the same, exit 1 (API failure; if the
+#                               text matches the caller's rate-limit regex the
+#                               caller will retry)
+#   pr-diff/<pr>.seq/<n>.out    same, but per attempt, so a scenario can fail
+#   pr-diff/<pr>.seq/<n>.err    twice and then succeed
+#   run-list.json               JSON array for `gh run list --json ...`
+#   run-list.branch-<b>.json    same, used when --branch <b> is passed and the
+#                               file exists
+#   run-view/<run-id>.json      JSON object for `gh run view <id> --json jobs`;
+#                               a missing file is the "gh failed for this run"
+#                               scenario and exits 1 like the real CLI
+#
+# A --jq expression is applied with real jq, not pre-rendered, so the tools'
+# actual jq filters are what gets exercised. `--limit N` is honoured the way the
+# real CLI honours it, by truncating the listed array to the first N entries: a
+# scan that widens its listing window to reach a target sample size is only
+# testable against a stub that answers a narrow window narrowly.
+#
+# Exit codes: 0 and 1 mimic gh. 64 means the stub itself was misused (unknown
+# subcommand, unknown flag, missing scenario file) and never comes from gh, so a
+# test that sees 64 has a harness problem, not a tool finding.
+set -euo pipefail
+
+die() {
+  printf 'gh-stub: %s\n' "$1" >&2
+  exit 64
+}
+
+if [[ -n "${GH_STUB_LOG:-}" ]]; then
+  # Arguments containing whitespace (a --jq filter, a search range) are quoted,
+  # so one logged line stays one unambiguous call without becoming unreadable.
+  gh_stub_line="gh"
+  for gh_stub_arg in "$@"; do
+    case "$gh_stub_arg" in
+      *[[:space:]]*) gh_stub_line+=" \"$gh_stub_arg\"" ;;
+      *) gh_stub_line+=" $gh_stub_arg" ;;
+    esac
+  done
+  printf '%s\n' "$gh_stub_line" >>"$GH_STUB_LOG"
+fi
+
+# Checked explicitly rather than with ${VAR:?}, whose exit status is 1: that is
+# gh's own "the request failed" status, and every caller here treats it as a real
+# API failure to be counted and reported. Misuse of the stub has to be
+# distinguishable from the failures the stub exists to simulate.
+[[ -n "${GH_STUB_DIR:-}" ]] || die "set GH_STUB_DIR to a scenario directory under tests/fixtures/gh"
+[[ -d "$GH_STUB_DIR" ]] || die "scenario directory not found: $GH_STUB_DIR"
+
+STATE_DIR="${GH_STUB_STATE:-${TMPDIR:-/tmp}/gh-stub-state}"
+
+args=()
+jq_expr=""
+branch=""
+limit=""
+
+# Value-taking flags are enumerated rather than skipped generically: an
+# unrecognized flag exits 64 instead of leaking its value into the positional
+# args, where it could silently change which run id or PR number is served.
+while (( $# > 0 )); do
+  case "$1" in
+    --repo|--state|--search|--json|--workflow)
+      (( $# >= 2 )) || die "$1 requires a value"
+      shift 2
+      ;;
+    --limit)
+      (( $# >= 2 )) || die "$1 requires a value"
+      [[ "$2" =~ ^[0-9]+$ ]] || die "--limit must be a non-negative integer, got: $2"
+      limit="$2"
+      shift 2
+      ;;
+    --branch)
+      (( $# >= 2 )) || die "$1 requires a value"
+      branch="$2"
+      shift 2
+      ;;
+    --jq)
+      (( $# >= 2 )) || die "$1 requires a value"
+      jq_expr="$2"
+      shift 2
+      ;;
+    --name-only)
+      shift
+      ;;
+    -*)
+      die "unrecognized flag: $1 (add it to the flag table in tests/stubs/gh)"
+      ;;
+    *)
+      args+=("$1")
+      shift
+      ;;
+  esac
+done
+
+# Serves a listing. A missing .json with a sibling .err present is the "gh
+# itself failed" scenario: stderr is replayed and the exit status is 1, the same
+# way `run view` handles a missing run file.
+#
+# --limit is applied as a jq array slice before the caller's own filter, so a
+# tool that widens its window sees a widening answer. Without that the stub
+# always looks like a repository whose history is exhausted, and every
+# sample-size claim tests the same single code path.
+emit_json() {
+  local file="$1" errfile="${1%.json}.err" slice="."
+  if [[ ! -f "$file" ]]; then
+    if [[ -f "$errfile" ]]; then
+      cat "$errfile" >&2
+      exit 1
+    fi
+    die "no canned response at $file"
+  fi
+  [[ -n "$limit" ]] && slice=".[:$limit]"
+  if [[ -n "$jq_expr" ]]; then
+    jq -r "$slice | $jq_expr" <"$file"
+  elif [[ "$slice" == "." ]]; then
+    cat "$file"
+  else
+    jq "$slice" <"$file"
+  fi
+}
+
+# Attempt counter for pr-diff/<pr>.seq scenarios. Kept outside the fixture tree
+# so the fixtures stay read-only.
+next_attempt() {
+  local key="$1" file n
+  mkdir -p "$STATE_DIR"
+  file="$STATE_DIR/pr-diff-$key"
+  n=$(( $(cat "$file" 2>/dev/null || printf '0') + 1 ))
+  printf '%s\n' "$n" >"$file"
+  printf '%s\n' "$n"
+}
+
+serve_pr_diff() {
+  local pr="$1" base attempt
+  base="$GH_STUB_DIR/pr-diff/$pr"
+  if [[ -d "$base.seq" ]]; then
+    attempt="$(next_attempt "$pr")"
+    if [[ -f "$base.seq/$attempt.out" ]]; then
+      cat "$base.seq/$attempt.out"
+      return 0
+    fi
+    if [[ -f "$base.seq/$attempt.err" ]]; then
+      cat "$base.seq/$attempt.err" >&2
+      return 1
+    fi
+    die "PR $pr has no file for attempt $attempt (add $attempt.out or $attempt.err under $base.seq)"
+  fi
+  if [[ -f "$base.out" ]]; then
+    cat "$base.out"
+    return 0
+  fi
+  if [[ -f "$base.err" ]]; then
+    cat "$base.err" >&2
+    return 1
+  fi
+  die "no canned diff for PR $pr (create $base.out or $base.err)"
+}
+
+case "${args[0]:-} ${args[1]:-}" in
+  "pr list")
+    emit_json "$GH_STUB_DIR/pr-list.json"
+    ;;
+  "pr diff")
+    [[ -n "${args[2]:-}" ]] || die "gh pr diff requires a PR number"
+    serve_pr_diff "${args[2]}"
+    ;;
+  "run list")
+    if [[ -n "$branch" && -f "$GH_STUB_DIR/run-list.branch-$branch.json" ]]; then
+      emit_json "$GH_STUB_DIR/run-list.branch-$branch.json"
+    else
+      emit_json "$GH_STUB_DIR/run-list.json"
+    fi
+    ;;
+  "run view")
+    [[ -n "${args[2]:-}" ]] || die "gh run view requires a run id"
+    if [[ ! -f "$GH_STUB_DIR/run-view/${args[2]}.json" ]]; then
+      # The real CLI's failure mode for an unreadable run. Both timing and
+      # accuracy tools swallow it and carry on, which is what this exercises.
+      printf 'could not find any workflow run with ID %s\n' "${args[2]}" >&2
+      exit 1
+    fi
+    emit_json "$GH_STUB_DIR/run-view/${args[2]}.json"
+    ;;
+  *)
+    die "unsupported command: gh ${args[*]:-}"
+    ;;
+esac

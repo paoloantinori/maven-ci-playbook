@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fixture stub, not a buildable POM. The tools only test for this
+     file's presence; they never parse it. -->
+<project>
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>fixture</groupId>
+  <artifactId>app</artifactId>
+  <version>0</version>
+  <packaging>jar</packaging>
+</project>

@@ -1,0 +1,13 @@
+Module test-file distribution for: @FIXTURE@
+Total test files: 9
+
+MODULE                            FILES    SHARE
+------------------------------------------------------------
+<root>                                5    55.6%
+app                                   3    33.3%
+lib                                   1    11.1%
+
+=== Hub detection (threshold: 40%) ===
+HUB: <root> holds 55.6% of test files (> 40% threshold).
+  Module-level affected-module detection has a low ceiling: any PR that
+  touches <root>'s dependency closure still runs most of the reactor's tests.

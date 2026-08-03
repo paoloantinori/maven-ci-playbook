@@ -1,0 +1,60 @@
+{
+  "jobs": [
+    {
+      "databaseId": 90011,
+      "name": "Build",
+      "status": "completed",
+      "conclusion": "success",
+      "startedAt": "2026-08-01T10:00:00Z",
+      "completedAt": "2026-08-01T10:05:00Z"
+    },
+    {
+      "databaseId": 90012,
+      "name": "Unit Tests / app",
+      "status": "completed",
+      "conclusion": "success",
+      "startedAt": "2026-08-01T10:05:00Z",
+      "completedAt": "2026-08-01T10:20:00Z"
+    },
+    {
+      "databaseId": 90013,
+      "name": "Cancelled Job",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "startedAt": "2026-08-01T10:20:00Z",
+      "completedAt": "2026-08-01T10:21:00Z"
+    },
+    {
+      "databaseId": 90014,
+      "name": "Skipped Job",
+      "status": "completed",
+      "conclusion": "skipped",
+      "startedAt": "0001-01-01T00:00:00Z",
+      "completedAt": "0001-01-01T00:00:00Z"
+    },
+    {
+      "databaseId": 90015,
+      "name": "Queued Job",
+      "status": "queued",
+      "conclusion": null,
+      "startedAt": null,
+      "completedAt": null
+    },
+    {
+      "databaseId": 90016,
+      "name": "Half Null Job",
+      "status": "in_progress",
+      "conclusion": null,
+      "startedAt": "2026-08-01T10:21:00Z",
+      "completedAt": null
+    },
+    {
+      "databaseId": 90017,
+      "name": "Zero Duration Job",
+      "status": "completed",
+      "conclusion": "success",
+      "startedAt": "2026-08-01T10:22:00Z",
+      "completedAt": "2026-08-01T10:22:00Z"
+    }
+  ]
+}

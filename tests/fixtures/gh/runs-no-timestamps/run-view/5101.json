@@ -1,0 +1,20 @@
+{
+  "jobs": [
+    {
+      "databaseId": 91011,
+      "name": "Skipped Job",
+      "status": "completed",
+      "conclusion": "skipped",
+      "startedAt": "0001-01-01T00:00:00Z",
+      "completedAt": "0001-01-01T00:00:00Z"
+    },
+    {
+      "databaseId": 91012,
+      "name": "Queued Job",
+      "status": "queued",
+      "conclusion": null,
+      "startedAt": null,
+      "completedAt": null
+    }
+  ]
+}

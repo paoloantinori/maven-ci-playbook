@@ -1,0 +1,28 @@
+{
+  "jobs": [
+    {
+      "databaseId": 70071,
+      "name": "Build",
+      "status": "completed",
+      "conclusion": "success",
+      "startedAt": "2026-08-01T10:00:00Z",
+      "completedAt": "2026-08-01T10:08:00Z"
+    },
+    {
+      "databaseId": 70072,
+      "name": "Unit Tests / app",
+      "status": "completed",
+      "conclusion": "success",
+      "startedAt": "2026-08-01T10:10:00Z",
+      "completedAt": "2026-08-01T10:25:00Z"
+    },
+    {
+      "databaseId": 70073,
+      "name": "Unit Tests (Scalpel) / app",
+      "status": "completed",
+      "conclusion": "success",
+      "startedAt": "2026-08-01T10:10:00Z",
+      "completedAt": "2026-08-01T10:17:00Z"
+    }
+  ]
+}

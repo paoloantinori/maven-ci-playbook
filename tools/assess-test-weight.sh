@@ -17,7 +17,14 @@
 # Output: one row per top-level module directory (a directory immediately
 # under repo-root that contains a pom.xml, OR one level deeper for repos that
 # nest modules under a category directory like schema-util/avro) with its
-# test-file count and share of the reactor total, sorted descending. A
+# test-file count and share of the reactor total, sorted descending, plus a
+# "<root>" row when the reactor root is itself a module with its own
+# src/test/** (most Maven roots are pure aggregators and produce no such row).
+# The root row is scoped to repo-root/src/test only, never a recursive walk,
+# so it cannot double-count the child modules counted below it. Leaving it
+# out would not merely drop a row: every SHARE is computed against the total,
+# so a short denominator inflates every other module's share and can flip the
+# hub verdict. A
 # top-level module is any directory whose own pom.xml declares <packaging>
 # other than a plain aggregator, but for aggregation purposes we simply walk
 # every pom.xml-bearing directory and roll counts up to the shallowest
@@ -36,9 +43,21 @@ set -euo pipefail
 REPO_ROOT=""
 HUB_THRESHOLD=40
 
+# Under `set -u` a bare "$2" on a flag given without a value dies with a raw
+# "unbound variable" trace and no usage line. Check first so the user gets an
+# actionable error instead of a shell diagnostic.
+require_value() {
+  if [[ -z "${2:-}" ]]; then
+    echo "Error: $1 requires a value." >&2
+    echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+    exit 1
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --hub-threshold)
+      require_value "$@"
       HUB_THRESHOLD="$2"
       shift 2
       ;;
@@ -46,10 +65,24 @@ while [[ $# -gt 0 ]]; do
       grep '^#' "$0" | sed 's/^#//'
       exit 0
       ;;
+    # Unknown options must be rejected, not absorbed by the positional branch
+    # below. `--hub-threshhold 90` (one typo) would otherwise be swallowed as the
+    # repo root, its 90 discarded as a surplus positional, and the run would
+    # print a full hub verdict computed at the default 40 instead. That is the
+    # same confident-wrong-answer failure the threshold validation above exists
+    # to stop, reached through the flag name rather than the flag value.
+    -*)
+      echo "Error: unknown option: $1" >&2
+      echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+      exit 1
+      ;;
     *)
-      if [[ -z "$REPO_ROOT" ]]; then
-        REPO_ROOT="$1"
+      if [[ -n "$REPO_ROOT" ]]; then
+        echo "Error: unexpected extra argument: $1" >&2
+        echo "Usage: $0 <repo-root> [--hub-threshold PCT]" >&2
+        exit 1
       fi
+      REPO_ROOT="$1"
       shift
       ;;
   esac
@@ -62,6 +95,20 @@ fi
 
 if [[ ! -f "$REPO_ROOT/pom.xml" ]]; then
   echo "Error: $REPO_ROOT/pom.xml not found. Point this at a Maven reactor root." >&2
+  exit 1
+fi
+
+# The hub comparison below is an awk expression, `pct+0 > threshold+0`. A
+# non-numeric threshold coerces to 0 there, so EVERY module clears it and the
+# tool prints a confident, fully-formatted, entirely wrong structural verdict
+# at exit 0. This tool's output is the first input to an adoption decision;
+# failing loudly beats coercing silently.
+if ! [[ "$HUB_THRESHOLD" =~ ^([0-9]+|[0-9]*\.[0-9]+)$ ]]; then
+  echo "Error: --hub-threshold must be a number, got: $HUB_THRESHOLD" >&2
+  exit 1
+fi
+if [[ "$(LC_ALL=C awk -v h="$HUB_THRESHOLD" 'BEGIN { print (h >= 0 && h <= 100) ? "ok" : "bad" }')" != "ok" ]]; then
+  echo "Error: --hub-threshold must be between 0 and 100, got: $HUB_THRESHOLD" >&2
   exit 1
 fi
 
@@ -78,14 +125,92 @@ REPO_ROOT="$(cd "$REPO_ROOT" && pwd)"
 tmpfile=$(mktemp)
 trap 'rm -f "$tmpfile"' EXIT
 
+# Count test files under one directory. Every count in this tool goes through
+# here so the failure handling cannot drift between call sites.
+#
+# `find` exits non-zero when it cannot read a directory it was told to walk. The
+# common real case is a container-run `mvn` leaving root-owned directories in a
+# checkout the tool is then run against as a normal user. The old inline
+# `$(find ... 2>/dev/null | wc -l)` handled that in the worst possible way:
+# `2>/dev/null` swallowed find's message, `set -o pipefail` turned find's status
+# into the pipeline's, and `set -e` killed the run, so the tool exited 1 having
+# printed nothing at all and with no clue why. Adding `|| true` would be worse
+# still: a partial walk undercounts, and since every SHARE is computed against
+# the total, a short denominator inflates every other module's share and can flip
+# the hub verdict. So this fails loudly, lets find's own diagnostic through, and
+# names the consequence.
+#
+# The `exit 1` fires inside the command substitution's subshell, which makes the
+# assignment at the call site non-zero, which `set -e` turns into a real exit.
+# That only holds while the call sites stay bare `count=$(...)` assignments: a
+# `local count=$(...)` would mask the status and let the run continue on a short
+# count.
+count_test_files() {
+  local dir="$1" out
+  if ! out=$(find "$dir" -path '*/target/*' -prune -o -type f \( -name '*.java' -o -name '*.kt' \) -path '*/src/test/*' -print); then
+    echo "Error: cannot fully read $dir (see find's message above)." >&2
+    echo "Refusing to report a short count: every SHARE here is a share of the" >&2
+    echo "total, so missing files would skew every percentage and the hub verdict." >&2
+    exit 1
+  fi
+  if [[ -z "$out" ]]; then
+    echo 0
+  else
+    printf '%s\n' "$out" | wc -l
+  fi
+}
+
+# The reactor root's own tests, if it is a module and not a pure aggregator.
+# Scoped to $REPO_ROOT/src/test deliberately: a recursive walk from the root
+# would re-count every child module's tests on top of the per-module rows
+# below. Named "<root>" rather than the directory's basename because a basename
+# ("registry", "app") reads as just another child module. The angle brackets are
+# not a guarantee: "<root>" is a legal POSIX directory name, so a child module
+# literally called that would still produce two identically labelled rows. That
+# is implausible rather than impossible, and the counts stay correct either way.
+#
+# The -d guard is load-bearing, not defensive noise: most Maven roots are pure
+# aggregators with no src/ at all, and `find` on a missing path exits non-zero.
+# Without the guard count_test_files would treat that as an unreadable tree and
+# abort the run on the majority of real reactors. Same family of find/pipefail
+# interaction documented in playbook/01-assess-first.md's tooling note, which is
+# why the count now goes through one helper instead of an inline pipeline.
+if [[ -d "$REPO_ROOT/src/test" ]]; then
+  root_count=$(count_test_files "$REPO_ROOT/src/test")
+  if [[ "$root_count" -gt 0 ]]; then
+    printf '%s\t%s\n' "<root>" "$root_count" >> "$tmpfile"
+  fi
+fi
+
 for top in "$REPO_ROOT"/*/; do
   top="${top%/}"
   name="$(basename "$top")"
-  [[ "$name" == target || "$name" == .git || "$name" == node_modules ]] && continue
+  # "src" is never a module directory: it is the root module's own source tree,
+  # already counted in the <root> row above. Skipping it is load-bearing, not
+  # tidiness. A repo that keeps fixture poms under src/test/resources (the
+  # maven-plugin-testing-harness convention) makes src/ match the category-
+  # directory branch below, and the root's own tests then land in BOTH the
+  # <root> row and a bogus "src" row, inflating the denominator and suppressing
+  # the hub verdict that the true counts would produce.
+  [[ "$name" == target || "$name" == .git || "$name" == node_modules || "$name" == src ]] && continue
   [[ -d "$top" ]] || continue
 
+  # A directory this user cannot traverse classifies as "not a module" below and
+  # is dropped without a row: `[[ -f "$top/pom.xml" ]]` is false because the
+  # stat cannot be done, and the category probe's `find` is silenced by its
+  # 2>/dev/null. The module then vanishes from the table AND the denominator at
+  # exit 0, which is the same wrong-total-with-a-confident-verdict failure that
+  # count_test_files refuses to commit at the counting stage. Catch it here, at
+  # the classification stage, where it would otherwise never reach that helper.
+  if [[ ! -r "$top" || ! -x "$top" ]]; then
+    echo "Error: cannot read $top, so it cannot be classified as a module." >&2
+    echo "Refusing to report a total that silently omits it: the omission would" >&2
+    echo "inflate every other module's SHARE and can flip the hub verdict." >&2
+    exit 1
+  fi
+
   if [[ -f "$top/pom.xml" ]]; then
-    count=$(find "$top" -path '*/target/*' -prune -o -type f \( -name '*.java' -o -name '*.kt' \) -path '*/src/test/*' -print 2>/dev/null | wc -l)
+    count=$(count_test_files "$top")
     printf '%s\t%s\n' "$name" "$count" >> "$tmpfile"
   elif [[ -n "$(find "$top" -name pom.xml -mindepth 2 -print -quit 2>/dev/null)" ]]; then
     # find -print -quit (not `find | grep -q .`): under `set -o pipefail`,
@@ -98,12 +223,12 @@ for top in "$REPO_ROOT"/*/; do
     # Pure category directory (no pom.xml of its own): roll up all
     # descendant modules under one row so e.g. schema-util/* doesn't
     # fragment into 13 near-zero rows.
-    count=$(find "$top" -path '*/target/*' -prune -o -type f \( -name '*.java' -o -name '*.kt' \) -path '*/src/test/*' -print 2>/dev/null | wc -l)
+    count=$(count_test_files "$top")
     printf '%s\t%s\n' "$name" "$count" >> "$tmpfile"
   fi
 done
 
-total=$(awk -F'\t' '{sum+=$2} END{print sum+0}' "$tmpfile")
+total=$(LC_ALL=C awk -F'\t' '{sum+=$2} END{print sum+0}' "$tmpfile")
 
 if [[ "$total" -eq 0 ]]; then
   echo "No test files found under $REPO_ROOT. Check the layout assumptions in this script's header." >&2
@@ -111,21 +236,29 @@ if [[ "$total" -eq 0 ]]; then
 fi
 
 echo "Module test-file distribution for: $REPO_ROOT"
-echo "Total test files (top-level modules only): $total"
+echo "Total test files: $total"
 echo ""
 printf "%-30s %8s %8s\n" "MODULE" "FILES" "SHARE"
 printf '%s\n' "------------------------------------------------------------"
 
+# LC_ALL=C on every awk here is load-bearing, not boilerplate. The percentage is
+# produced by one awk as a string and fed back into another awk for the hub
+# comparison, so both ends have to agree on the decimal separator. In a
+# comma-decimal locale a POSIX-mode awk (gawk under POSIXLY_CORRECT, or another
+# implementation whose default honours LC_NUMERIC) formats 33.3 as "33,3", which
+# the comparison then coerces to 33: verified to silently flip a module at 33.3%
+# from HUB to not-a-hub against a 33.2 threshold, at exit 0. Pinning the numeric
+# locale makes the format independent of the environment the tool is run in.
 sort -t $'\t' -k2 -nr "$tmpfile" | while IFS=$'\t' read -r name count; do
-  pct=$(awk -v c="$count" -v t="$total" 'BEGIN { printf "%.1f", (t>0) ? (c*100.0/t) : 0 }')
+  pct=$(LC_ALL=C awk -v c="$count" -v t="$total" 'BEGIN { printf "%.1f", (t>0) ? (c*100.0/t) : 0 }')
   printf "%-30s %8s %7s%%\n" "$name" "$count" "$pct"
 done
 
 echo ""
 echo "=== Hub detection (threshold: ${HUB_THRESHOLD}%) ==="
 sort -t $'\t' -k2 -nr "$tmpfile" | while IFS=$'\t' read -r name count; do
-  pct=$(awk -v c="$count" -v t="$total" 'BEGIN { printf "%.1f", (t>0) ? (c*100.0/t) : 0 }')
-  over=$(awk -v p="$pct" -v h="$HUB_THRESHOLD" 'BEGIN { print (p+0 > h+0) ? "1" : "0" }')
+  pct=$(LC_ALL=C awk -v c="$count" -v t="$total" 'BEGIN { printf "%.1f", (t>0) ? (c*100.0/t) : 0 }')
+  over=$(LC_ALL=C awk -v p="$pct" -v h="$HUB_THRESHOLD" 'BEGIN { print (p+0 > h+0) ? "1" : "0" }')
   if [[ "$over" == "1" ]]; then
     echo "HUB: $name holds ${pct}% of test files (> ${HUB_THRESHOLD}% threshold)."
     echo "  Module-level affected-module detection has a low ceiling: any PR that"

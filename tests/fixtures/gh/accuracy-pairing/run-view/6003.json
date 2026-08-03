@@ -1,0 +1,10 @@
+{
+  "jobs": [
+    { "databaseId": 1, "name": "Unit Tests / dup", "status": "completed", "conclusion": "success" },
+    { "databaseId": 2, "name": "Unit Tests / dup", "status": "completed", "conclusion": "failure" },
+    { "databaseId": 3, "name": "Unit Tests (Scalpel) / dup", "status": "completed", "conclusion": "success" },
+    { "databaseId": 4, "name": "Unit Tests / same", "status": "completed", "conclusion": "success" },
+    { "databaseId": 5, "name": "Unit Tests / same", "status": "completed", "conclusion": "success" },
+    { "databaseId": 6, "name": "Unit Tests (Scalpel) / same", "status": "completed", "conclusion": "success" }
+  ]
+}

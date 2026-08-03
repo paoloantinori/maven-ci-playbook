@@ -12,9 +12,15 @@
 #   Single run:  --repo OWNER/NAME --workflow NAME --run RUN_ID
 #                Prints each job's duration for that one run.
 #   Multi-run:   --repo OWNER/NAME --workflow NAME --runs N
-#                Scans the N latest completed runs of the workflow and
-#                prints per-job mean/min/max/stddev across the runs where
-#                that job actually executed.
+#                Samples the N most recent COMPLETED (success or failure) runs
+#                of the workflow and prints per-job mean/min/max/stddev across
+#                the runs where that job actually executed.
+#
+# --runs N means N completed runs, not the N most recent runs of any status:
+# the scan widens its listing window until it has N of them (see
+# tools/lib/gh-runs.sh). When the history cannot supply N, the run is not
+# silently shrunk; the listed, completed and sampled counts are all printed, so
+# an N=6 result never arrives dressed as the N=20 that was asked for.
 #
 # Zero/missing timestamps (job was skipped, cancelled, or still queued) are
 # excluded from both modes rather than counted as zero-duration -- a skipped
@@ -24,8 +30,19 @@
 #   ./assess-job-timings.sh --repo OWNER/NAME --workflow NAME --run RUN_ID
 #   ./assess-job-timings.sh --repo OWNER/NAME --workflow NAME --runs N [--branch BRANCH]
 #
-# Requires: gh, jq, python3
+# Optional: set GH_RUNS_CACHE_DIR to reuse per-run job data across invocations
+# (a completed run's jobs are immutable), and GH_RUNS_MAX_LIST to change how far
+# back the scan will widen its listing window. See tools/lib/gh-runs.sh.
+#
+# Requires: gh, python3
 set -euo pipefail
+
+# Sourced relative to this script, not to the caller's working directory, so a
+# fresh checkout runs as-is with no install step and no PATH assumptions.
+TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/gh-runs.sh
+# shellcheck disable=SC1091  # resolved with `shellcheck -x`; harmless without it
+source "$TOOLS_DIR/lib/gh-runs.sh"
 
 REPO=""
 WORKFLOW=""
@@ -33,13 +50,23 @@ RUN_ID=""
 RUNS=""
 BRANCH=""
 
+# Under `set -u` a bare "$2" on a flag given without a value dies with a raw
+# "unbound variable" trace and no usage line. Check first so the user gets an
+# actionable error instead of a shell diagnostic.
+require_value() {
+  if [[ -z "${2:-}" ]]; then
+    echo "Error: $1 requires a value." >&2
+    exit 1
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --repo) REPO="$2"; shift 2 ;;
-    --workflow) WORKFLOW="$2"; shift 2 ;;
-    --run) RUN_ID="$2"; shift 2 ;;
-    --runs) RUNS="$2"; shift 2 ;;
-    --branch) BRANCH="$2"; shift 2 ;;
+    --repo) require_value "$@"; REPO="$2"; shift 2 ;;
+    --workflow) require_value "$@"; WORKFLOW="$2"; shift 2 ;;
+    --run) require_value "$@"; RUN_ID="$2"; shift 2 ;;
+    --runs) require_value "$@"; RUNS="$2"; shift 2 ;;
+    --branch) require_value "$@"; BRANCH="$2"; shift 2 ;;
     -h|--help) grep '^#' "$0" | sed 's/^#//'; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
@@ -55,32 +82,53 @@ if [[ -z "$RUN_ID" && -z "$RUNS" ]]; then
   exit 1
 fi
 
+# A non-numeric value would otherwise reach gh (--run) or the sampling
+# arithmetic (--runs) and fail there with a much less obvious message.
+if [[ -n "$RUN_ID" ]] && ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
+  echo "Error: --run must be a numeric run id, got: $RUN_ID" >&2
+  exit 1
+fi
+
+if [[ -n "$RUNS" ]] && { ! [[ "$RUNS" =~ ^[0-9]+$ ]] || [[ "$RUNS" -lt 1 ]]; }; then
+  echo "Error: --runs must be a positive integer, got: $RUNS" >&2
+  exit 1
+fi
+
 # --- Single run mode ---------------------------------------------------
 if [[ -n "$RUN_ID" ]]; then
   echo "Job durations for run $RUN_ID ($REPO, workflow=$WORKFLOW):"
   echo ""
-  gh run view "$RUN_ID" --repo "$REPO" --json jobs \
-    --jq '.jobs[] | select(.startedAt != null and .completedAt != null and .startedAt != "0001-01-01T00:00:00Z") | [.name, .startedAt, .completedAt, .conclusion] | @tsv' \
-  | python3 -c "
+
+  # The Python program below is a quoted heredoc, so bash performs no expansion
+  # on it and every value arrives through sys.argv. That also means the program
+  # occupies stdin, which is why the rows go through a file rather than a pipe.
+  tmpfile=$(mktemp)
+  trap 'rm -f "$tmpfile"' EXIT
+  gh_runs_job_rows "$REPO" timings "$RUN_ID" >"$tmpfile"
+
+  python3 - "$tmpfile" <<'PY'
 import sys
 from datetime import datetime
 
+path = sys.argv[1]
+
 rows = []
-for line in sys.stdin:
-    name, started, completed, conclusion = line.rstrip('\n').split('\t')
-    s = datetime.fromisoformat(started.replace('Z', '+00:00'))
-    e = datetime.fromisoformat(completed.replace('Z', '+00:00'))
-    d = (e - s).total_seconds()
-    if d <= 0:
-        continue
-    rows.append((name, d, conclusion))
+with open(path) as f:
+    for line in f:
+        name, started, completed, conclusion = line.rstrip('\n').split('\t')
+        s = datetime.fromisoformat(started.replace('Z', '+00:00'))
+        e = datetime.fromisoformat(completed.replace('Z', '+00:00'))
+        d = (e - s).total_seconds()
+        if d <= 0:
+            continue
+        rows.append((name, d, conclusion))
 
 if not rows:
     print('No jobs with valid start/complete timestamps found (all skipped or still running).')
     sys.exit(0)
 
 rows.sort(key=lambda r: -r[1])
-print(f'{\"JOB\":<45} {\"DURATION\":>10} {\"CONCLUSION\":>12}')
+print(f'{"JOB":<45} {"DURATION":>10} {"CONCLUSION":>12}')
 print('-' * 70)
 for name, d, conclusion in rows:
     m, s = divmod(int(d), 60)
@@ -89,57 +137,46 @@ print()
 total = sum(d for _, d, _ in rows)
 m, s = divmod(int(total), 60)
 print(f'Sum of job durations (not wall clock, jobs may run in parallel): {m}m{s:02d}s')
-"
+PY
   exit 0
 fi
 
 # --- Multi-run mode ------------------------------------------------------
-echo "Scanning last $RUNS completed runs of workflow '$WORKFLOW' in $REPO..."
+echo "Scanning for the $RUNS most recent completed runs of workflow '$WORKFLOW' in $REPO..."
 echo ""
 
-JQ_FILTER='.[] | select(.conclusion == "success" or .conclusion == "failure") | .databaseId'
-if [[ -n "$BRANCH" ]]; then
-  RUN_IDS=$(gh run list --repo "$REPO" --workflow "$WORKFLOW" --branch "$BRANCH" --limit "$RUNS" --json databaseId,conclusion --jq "$JQ_FILTER")
-else
-  RUN_IDS=$(gh run list --repo "$REPO" --workflow "$WORKFLOW" --limit "$RUNS" --json databaseId,conclusion --jq "$JQ_FILTER")
-fi
+gh_runs_collect "$REPO" "$WORKFLOW" "$RUNS" "$BRANCH"
 
-if [[ -z "$RUN_IDS" ]]; then
-  echo "No completed runs found for workflow '$WORKFLOW'." >&2
+if (( GH_RUNS_SAMPLED == 0 )); then
+  echo "No completed runs found for workflow '$WORKFLOW' ($GH_RUNS_LISTED run(s) listed, none with a success or failure conclusion)." >&2
   exit 1
 fi
+
+gh_runs_print_scope "$RUNS"
+echo ""
 
 tmpfile=$(mktemp)
 trap 'rm -f "$tmpfile"' EXIT
 
-run_count=0
-for run_id in $RUN_IDS; do
-  run_count=$((run_count + 1))
-  gh run view "$run_id" --repo "$REPO" --json jobs \
-    --jq '.jobs[] | select(.startedAt != null and .completedAt != null and .startedAt != "0001-01-01T00:00:00Z") | [.name, .startedAt, .completedAt] | @tsv' \
-    2>/dev/null >> "$tmpfile" || true
-done
+gh_runs_collect_jobs "$REPO" timings "$tmpfile"
 
 if [[ ! -s "$tmpfile" ]]; then
-  echo "No jobs with valid timestamps found across $run_count runs." >&2
+  echo "No jobs with valid timestamps found across $GH_RUNS_SAMPLED runs." >&2
   exit 1
 fi
 
-echo "Runs scanned: $run_count"
-echo ""
-
-python3 -c "
+python3 - "$tmpfile" <<'PY'
 import sys
 from collections import defaultdict
 from datetime import datetime
 
 durations = defaultdict(list)
-with open('$tmpfile') as f:
+with open(sys.argv[1]) as f:
     for line in f:
         parts = line.rstrip('\n').split('\t')
-        if len(parts) != 3:
+        if len(parts) != 4:
             continue
-        name, started, completed = parts
+        name, started, completed, _conclusion = parts
         try:
             s = datetime.fromisoformat(started.replace('Z', '+00:00'))
             e = datetime.fromisoformat(completed.replace('Z', '+00:00'))
@@ -154,7 +191,7 @@ def fmt(secs):
     m, s = divmod(int(round(secs)), 60)
     return f'{m}m{s:02d}s'
 
-print(f'{\"JOB\":<45} {\"N\":>4} {\"MEAN\":>9} {\"MIN\":>9} {\"MAX\":>9} {\"STDDEV\":>9}')
+print(f'{"JOB":<45} {"N":>4} {"MEAN":>9} {"MIN":>9} {"MAX":>9} {"STDDEV":>9}')
 print('-' * 90)
 for name in sorted(durations, key=lambda n: -sum(durations[n]) / len(durations[n])):
     vals = durations[name]
@@ -167,4 +204,4 @@ print()
 print('A job whose stddev is a large fraction of its mean is not safe to judge from a single')
 print('run (see playbook/01-assess-first.md, measurement #4). Re-run any before/after comparison')
 print('across enough samples that the delta clears the stddev, not just clears zero.')
-"
+PY
