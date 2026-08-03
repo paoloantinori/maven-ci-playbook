@@ -33,10 +33,14 @@ improvements (splitting the hub's own test suite into faster parallel shards), w
 is orthogonal to affected-module detection and pays off regardless of what the rest
 of the reactor looks like.
 
-**Worked example (Apicurio Registry, corrected 2026-08-01 -- see note below):**
+**Worked example (Apicurio Registry, measured 2026-08-03 against `origin/main` at
+`4cc70df7` -- see the tooling note below for the earlier, superseded reading):**
 
 ```
 $ ./tools/assess-test-weight.sh /path/to/apicurio-registry
+Module test-file distribution for: /path/to/apicurio-registry
+Total test files: 625
+
 MODULE                            FILES    SHARE
 ------------------------------------------------------------
 app                                 304    48.6%
@@ -44,18 +48,18 @@ integration-tests                   101    16.2%
 schema-util                          58     9.3%
 operator                             54     8.6%
 ...
-serdes                                10     1.6%
+serdes                               10     1.6%
 ...
 === Hub detection (threshold: 40%) ===
 HUB: app holds 48.6% of test files (> 40% threshold).
 ```
 
 `app` alone holds just under half the reactor's test files (625 total across 20
-top-level modules). This single number predicts most of what follows in
-Measurement 2 and in `case-studies/scalpel-affected-modules.md`: any technique whose
-ceiling is "skip the hub's tests when the hub itself is untouched" is capped well
-below its headline number, because so much of the reactor exists to be exercised by
-the hub.
+top-level modules, as of 2026-08-03). This single number predicts most of what
+follows in Measurement 2 and in `case-studies/scalpel-affected-modules.md`: any
+technique whose ceiling is "skip the hub's tests when the hub itself is untouched"
+is capped well below its headline number, because so much of the reactor exists to
+be exercised by the hub.
 
 **Tooling note:** an earlier draft of this measurement reported 615 files across 19
 modules, missing `serdes/` (10 test files) entirely. Two bugs compounded: (1) the
@@ -68,7 +72,26 @@ false even when a match exists, because `grep -q` exits on the first match, `fin
 gets SIGPIPE while still traversing, and `pipefail` reports that as the pipeline's
 (non-zero) exit status. `tools/assess-test-weight.sh` now uses `find ... -print
 -quit` for existence checks instead of piping into `grep -q`, which sidesteps the
-interaction entirely. Both numbers above are the corrected, re-measured output.
+interaction entirely.
+
+A third defect was fixed after that correction shipped: the tool walked only the
+directories *under* the reactor root, so test files in the root module's own
+`src/test/**` were counted in neither the rows nor the denominator. That is the same
+failure mode as the depth cap, one level up. Because every SHARE is a fraction of
+the total, a short denominator inflates every module's share and can flip the hub
+verdict on a reactor whose root is a real module rather than an aggregator. Apicurio
+Registry's root is a pure aggregator (`<packaging>pom</packaging>`, no `src/`
+directory at all), so this fix moved nothing here: re-running the fixed tool on
+2026-08-03 reproduced 625 files across 20 modules and `app` at 48.6%, unchanged.
+That is a confirmation of the numbers above, not a third reading of them. On a
+reactor whose root does hold tests, expect it to change every share.
+
+The history is worth keeping for what the arithmetic shows about how a wrong figure
+propagates. `app`'s own count was never wrong: it was 304 files at every stage. The
+615-era share of 49.4% is exactly 304/615, and the corrected 48.6% is exactly
+304/625. A single missing category in the denominator moved a headline percentage
+without touching the module it described, which is why the fix is a re-derivation
+from the raw counts rather than an edit to the percentage.
 
 ## Measurement 2: module dependency closure shape, including profile-activated deps
 

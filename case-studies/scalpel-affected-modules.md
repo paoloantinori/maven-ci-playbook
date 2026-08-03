@@ -97,11 +97,23 @@ script this playbook's `tools/assess-pr-mix.sh` generalizes):**
 The genuine beneficiary class -- PRs touching only `cli`, `mcp`, `serdes`, or
 `distro` without touching the `app` closure, the exact scenario the stress tests
 proved Scalpel handles well -- was **0% of the sample**. Combined with test-weight
-distribution (`app` holds 49.4% of the reactor's test files, per
-`playbook/01-assess-first.md` Measurement 1) and the narrow closure width relative to
-the reactor (Measurement 2's `test`-scope serdes edge), the technique's ceiling was
-structurally close to zero on this repo, independent of the timing noise-floor
-result.
+distribution (`app` holds 48.6% of the reactor's test files, 304 of 625, measured
+2026-08-03 -- see `playbook/01-assess-first.md` Measurement 1) and the narrow closure
+width relative to the reactor (Measurement 2's `test`-scope serdes edge), the
+technique's ceiling was structurally close to zero on this repo, independent of the
+timing noise-floor result.
+
+*Figures corrected.* Earlier versions of this case study gave that share as 49.4%
+and, below, the reactor total as 615 test files. Both were the same defect, not two:
+`tools/assess-test-weight.sh` was silently dropping the `serdes/` category (10 test
+files) from its denominator. The arithmetic ties the two together: 304/615 is 49.43%
+and 304/625 is 48.64%, so the stale share was the correct `app` count over the short
+total, not a separate mistake. `app`'s own count of 304 was right at every stage, and
+only the denominator was ever wrong. The figures above are re-derived by
+running the fixed tool against a live checkout on 2026-08-03, not copied across from
+the playbook; `playbook/01-assess-first.md`'s tooling note records what the tool was
+getting wrong. Neither correction changes the structural conclusion, which is the
+usual outcome and not a reason to leave a refuted number standing.
 
 **Accuracy (8 runs with both groups):** 0 false negatives (Scalpel never passed
 where the control group failed) -- correctness was never in question. 2 runs (25%)
@@ -153,7 +165,8 @@ fixed.
 `-pl app -am`, which pulls app's entire dependency tree into the reactor regardless
 of what Scalpel's affected-module analysis concludes, so the "skip" only ever applied
 to modules the shard command wasn't going to build slowly anyway (11 modules, 0-5
-test files each, 16 total -- negligible against the reactor's 615 test files).
+test files each, 16 total -- negligible against the reactor's 625 test files, measured
+2026-08-03).
 
 **What was kept, rather than a wholesale rollback:**
 - Scalpel 0.3.9 in `.mvn/extensions.xml`, disabled by default: zero cost to local
