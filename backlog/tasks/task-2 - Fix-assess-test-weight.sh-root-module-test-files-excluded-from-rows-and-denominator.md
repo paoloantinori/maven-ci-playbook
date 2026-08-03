@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
-updated_date: '2026-08-03 08:12'
+updated_date: '2026-08-03 08:40'
 labels: []
 milestone: M1 - Trustworthy measurements
 dependencies: []
@@ -55,10 +55,20 @@ One regression was introduced and caught by verification before landing: find on
 AC 4 (regression test failing against the pre-fix implementation) is covered ad hoc here but properly belongs to TASK-11; the fixture and expected values are recorded in this task's description for that task to consume. Verified: 17/17 checks pass, shellcheck clean at default severity.
 
 DoD: simplification pass applied (require_value "$@" replacing repeated "$1" "${2:-}" at every call site). Code review was a manual pass over the full diff rather than a /code-review agent dispatch, since this session restricts subagent use.
+
+CORRECTION (independent review, TASK-28). Two claims above were refuted, and this repo's own standard (playbook/03-experiments.md, 'When your own published number fails the audit') is to correct a refuted claim where it was published rather than let it stand.
+
+1. This diff shipped a DOUBLE-COUNT REGRESSION that the fixture above was too narrow to catch. On a root that is itself a module and carries fixture poms under src/test/resources (the maven-plugin-testing-harness convention), the bare src/ directory matched the category-directory branch, so the root's tests landed in BOTH the <root> row and a bogus 'src' row. Independently reproduced: a fixture with 3 real test files reported 'Total test files: 5', rows src 40.0% / <root> 40.0% / lib 20.0%, AND NO HUB AT ALL, where the true answer is <root> at 66.7%, well over the threshold. The pre-diff tool reported the correct total of 3. So the change turned a cosmetic mislabel into a wrong denominator plus a lost hub verdict, which is a worse failure than the bug it fixed. Fixed by skipping src in the loop; the same fixture now reports 3 and 'HUB: <root> holds 66.7%'.
+
+2. The claim that the manual pass 'caught' the find/pipefail regression is too generous. It caught the MISSING-path case at the new root find. It missed that the same interaction was already live in the two pre-existing module pipelines, and that a [[ -d ]] guard does not cover an UNREADABLE path. A chmod 000 module was silently dropped from the count, and in the other pipelines an unreadable subdirectory made the tool exit 1 having printed nothing at all. All three counts now route through one count_test_files helper that checks find's status and refuses to report a short count.
+
+3. The in-code comment claiming <root> 'can never collide with a real module row' is false, and was demonstrated false against a directory literally named <root>. Two identically labelled rows result. The counts stay correct, so this is cosmetic, and the comment now says so honestly instead of overclaiming.
+
+'Verified against the reproducing fixture' was true as written but implied a breadth of safety it did not have.
 <!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 Run /simplify on the changed code and apply the cleanups it surfaces
-- [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
+- [x] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->

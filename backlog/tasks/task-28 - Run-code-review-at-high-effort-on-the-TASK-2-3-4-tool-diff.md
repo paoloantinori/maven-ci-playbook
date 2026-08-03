@@ -1,11 +1,12 @@
 ---
 id: TASK-28
 title: Run /code-review at high effort on the TASK-2/3/4 tool diff
-milestone: M1 - Trustworthy measurements
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-08-03 08:12'
+updated_date: '2026-08-03 08:40'
 labels: []
+milestone: M1 - Trustworthy measurements
 dependencies: []
 priority: high
 ---
@@ -32,14 +33,36 @@ Resolve every finding. If a finding invalidates a claim in TASK-2, TASK-3 or TAS
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The diff of tools/assess-test-weight.sh and tools/assess-pr-mix.sh against c4fdedd is reviewed at high effort by an independent reviewer, not the implementing session
-- [ ] #2 Every finding is resolved or explicitly recorded as accepted with a reason
-- [ ] #3 Any final summary on TASK-2, TASK-3 or TASK-4 invalidated by a finding is corrected
-- [ ] #4 DoD item 2 is ticked on TASK-2, TASK-3 and TASK-4
+- [x] #1 The diff of tools/assess-test-weight.sh and tools/assess-pr-mix.sh against c4fdedd is reviewed at high effort by an independent reviewer, not the implementing session
+- [x] #2 Every finding is resolved or explicitly recorded as accepted with a reason
+- [x] #3 Any final summary on TASK-2, TASK-3 or TASK-4 invalidated by a finding is corrected
+- [x] #4 DoD item 2 is ticked on TASK-2, TASK-3 and TASK-4
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Independent review completed. The code-review skill targets GitHub PRs and this branch has none, so the reviewer fell back to a rigorous manual review keeping the skill's structure: two independent read-only reviewers in parallel, every finding re-demonstrated before acceptance.
+
+Result: NOT a clean review. Four critical and three major findings, all fixed, all with reproductions.
+
+CRITICAL: a double-count regression introduced by the TASK-2 diff itself (root with src/test/resources fixture poms, wrong denominator plus lost hub verdict); gh pr list failure reported as an empty window at exit 0; an invalid config regex silently misclassifying every PR to a 0% beneficiary verdict at exit 0; an unreadable module silently dropped from the count.
+
+MAJOR: the find/pipefail class still live in every counting pipeline, since the [[ -d ]] guard covers a missing path but not an unreadable one; a mistyped flag NAME silently swallowed into REPO_ROOT; numeric locale flipping the hub verdict because a percentage is formatted by one awk and re-parsed by another.
+
+Orchestrator independently reproduced the three most load-bearing findings before accepting them, comparing pre-diff and current behaviour side by side. All confirmed.
+
+The reviewer also correctly refuted five claims in TASK-2, TASK-3 and TASK-4's final summaries. Those have been corrected in place per playbook/03-experiments.md's own standard rather than left standing.
+
+Deliberately left unfixed and recorded: integer truncation on the two headline percentages (TASK-6), source-based config loading (TASK-21), no -- end-of-options handling, and a module name containing a literal tab corrupting the tab-delimited intermediate.
+
+On the rate-limit grep, the reviewer verified rather than assumed: gh documents only four exit codes, so a rate limit is indistinguishable from a 404 by status and exit codes are not a better signal. Both of GitHub's message families contain the matched substring, and the failure mode on a reword is benign (the PR becomes a counted, printed DROPPED(api), never a quiet wrong percentage). Grep kept, reasoning documented.
+
+DoD item 2 is now genuinely satisfied for TASK-2, TASK-3 and TASK-4, and has been ticked on all three.
+<!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Run /simplify on the changed code and apply the cleanups it surfaces
-- [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
+- [x] #1 Run /simplify on the changed code and apply the cleanups it surfaces
+- [x] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->

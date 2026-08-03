@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
-updated_date: '2026-08-03 08:12'
+updated_date: '2026-08-03 08:40'
 labels: []
 milestone: M1 - Trustworthy measurements
 dependencies: []
@@ -54,10 +54,18 @@ Verified against a gh stub: 3 listed / 1 classified / 1 api failure / 1 empty di
 Percentages in the pre-existing summary lines still use bash integer division and remain truncating; that is TASK-6 and was left alone to keep this diff scoped. The new drop rate uses awk with one decimal.
 
 Verified: 17/17 checks pass, shellcheck clean at default severity.
+
+CORRECTION (independent review, TASK-28). Two claims above were refuted.
+
+1. 'The all-dropped case no longer falls through to No PRs found in range' held only when gh pr list itself succeeded. The loop reads from a process substitution, which hides that command's exit status, so when the LIST call failed the tool printed 'Total PRs analyzed: 0' and 'No PRs found in range.' at exit 0, byte-identical to a genuinely empty window. Independently reproduced with a stub returning HTTP 404. That is this task's own headline failure mode at the outermost level, so the stated goal was not met for the most complete form of the failure. Fixed: the list is fetched to a temp file, its status checked, and a failure exits 1 quoting gh's message. Verified: the same stub now exits 1 and names the cause; a genuinely empty window still prints 'No PRs found in range.' at exit 0.
+
+2. 'Retries up to 3 times with 5s/10s backoff' understated the cost by half. The loop actually slept 5s, 10s AND 15s, the last buying nothing because no attempt followed it. That is 30s per permanently-failing PR, roughly 25 minutes of pure waste across a 100-PR window. The trailing sleep is removed.
+
+A third silent-wrong-answer path was found in the same file, outside this task's scope but the same class: an invalid regex in the config file made grep exit 2, which 'grep -qE ... && echo true || echo false' folds into 'false'. A single unbalanced parenthesis produced 'No unit trigger: 2' and 'Beneficiary share: 0%' at exit 0, and 0% is the DISQUALIFYING verdict in the playbook's decision table, so a typo in a config file could have retired a technique. Independently reproduced. All four patterns are now validated against /dev/null before use.
 <!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 Run /simplify on the changed code and apply the cleanups it surfaces
-- [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
+- [x] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->

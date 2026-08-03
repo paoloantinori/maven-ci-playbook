@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-08-03 07:58'
-updated_date: '2026-08-03 08:12'
+updated_date: '2026-08-03 08:40'
 labels: []
 milestone: M1 - Trustworthy measurements
 dependencies: []
@@ -50,10 +50,16 @@ Verified: --hub-threshold abc exits 1 with 'must be a number' and prints no tabl
 AC 3 extended to the sibling tools only for assess-pr-mix.sh's --limit (non-numeric and missing-value both now rejected). --runs on assess-job-timings.sh and assess-experiment-accuracy.sh is NOT yet validated: it is entangled with the --runs semantics defect filed as TASK-5, so validating it in isolation would encode the behaviour TASK-5 changes. Left for TASK-5 deliberately rather than silently skipped.
 
 AC 4 (regression tests) belongs to TASK-11. Verified: 17/17 checks pass, shellcheck clean at default severity.
+
+CORRECTION (independent review, TASK-28). The summary above implies argument handling is now sound. It was not. A mistyped flag NAME was still silently swallowed: '--hub-threshhold 90' fell through the case statement's catch-all, became REPO_ROOT, the 90 was discarded, and the tool printed a full hub verdict at the default 40 threshold at exit 0. That is the same confident-wrong-answer failure this task was written to eliminate, reached through the flag name rather than its value. Fixed by rejecting any unrecognised -* argument and rejecting a second positional.
+
+Also found and fixed, in the same family: the hub percentage is formatted by one awk and re-parsed by another, so a comma decimal separator flips the verdict. Under LC_ALL=de_DE.utf8 with POSIXLY_CORRECT=1, gawk prints 33,3 which coerces to 33; a module at 33.3% against a 33.2 threshold is flagged normally and silently NOT flagged in that environment, at exit 0. All seven awk calls now pin LC_ALL=C.
+
+Both are the same class as the original defect and neither was caught by the implementing session.
 <!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 Run /simplify on the changed code and apply the cleanups it surfaces
-- [ ] #2 Run /code-review at high effort on the final diff and resolve every finding
+- [x] #2 Run /code-review at high effort on the final diff and resolve every finding
 <!-- DOD:END -->

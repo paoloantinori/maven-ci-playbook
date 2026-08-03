@@ -35,7 +35,8 @@
 #
 # Two further outcomes are reported but not classified, because they are
 # absences of data rather than PR classes:
-#   DROPPED(api) = `gh pr diff` failed for this PR even after retries
+#   DROPPED(api) = `gh pr diff` failed for this PR (rate-limit responses are
+#                  retried first; every other error is treated as permanent)
 #   EMPTY_DIFF   = the PR reported no changed files
 # Both are counted and reported. Silently skipping them would shrink the
 # sample without shrinking the confidence of the BENEFICIARY figure below,
@@ -49,6 +50,13 @@ set -euo pipefail
 # Above this drop rate the BENEFICIARY figure is printed with an explicit
 # warning rather than bare, since it is then a percentage of an unknown
 # fraction of the intended window.
+#
+# 10 is a heuristic starting point, not a derived or measured value; nothing in
+# this repository grounds it (same status as the 40% hub threshold, and the same
+# honesty requirement). It is deliberately low-stakes: it gates only whether the
+# caveat is printed, never the figure itself, and the listed/classified/dropped
+# counts are always shown regardless. Getting it wrong costs a missing or a
+# redundant warning, not a wrong number.
 DROP_RATE_WARN_PCT=10
 
 REPO=""
@@ -86,6 +94,19 @@ if ! [[ "$LIMIT" =~ ^[0-9]+$ ]] || [[ "$LIMIT" -lt 1 ]]; then
   exit 1
 fi
 
+# --since/--until go straight into a GitHub search qualifier, which fails in a
+# way that is hard to read back to the flag that caused it. The typo that
+# motivates this check is a forgotten date (`--since --until 2026-01-01`):
+# require_value only rejects a missing value, not a value that is plainly the
+# next flag, so SINCE would silently become "--until" and the search would be
+# run over a window nobody asked for.
+for datevar in SINCE UNTIL; do
+  if [[ -n "${!datevar}" && ! "${!datevar}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+    echo "Error: --${datevar,,} must be YYYY-MM-DD, got: ${!datevar}" >&2
+    exit 1
+  fi
+done
+
 if [[ -z "$REPO" || -z "$CONFIG" ]]; then
   echo "Usage: $0 --repo OWNER/NAME --config FILE [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--limit N]" >&2
   exit 1
@@ -108,6 +129,30 @@ done
 
 UNIT_TRIGGER="$JAVA_PATTERNS|$CI_PATTERNS"
 
+# Reject a malformed pattern here, where grep's exit status is still visible.
+# The classification loop reads each pattern as `grep -qE ... && echo true ||
+# echo false`, and that idiom folds grep's exit 2 (invalid regex) into "false",
+# identically to a genuine non-match. One unbalanced paren in the config
+# therefore sends EVERY PR to NO_UNIT and prints "Beneficiary share of
+# classified: 0%" at exit 0, with nothing dropped, so not even the drop-rate
+# warning fires. 0% is the disqualifying verdict in playbook/01-assess-first.md's
+# decision table, which makes this the most expensive way this tool can be wrong.
+# grep's own complaint does go to stderr, but it is easy to lose when the run is
+# redirected into a report, which is how the assessment skill drives this tool.
+#
+# Matched against /dev/null: an empty file cannot match, so the status is 1 for
+# any valid pattern and 2 for a broken one, with no pipeline to confuse it.
+for var in JAVA_PATTERNS CI_PATTERNS HUB_CLOSURE_PATTERNS UNIT_TRIGGER; do
+  grep_rc=0
+  grep_msg=$(grep -E "${!var}" /dev/null 2>&1 >/dev/null) || grep_rc=$?
+  if (( grep_rc > 1 )); then
+    echo "Error: $var is not a valid 'grep -E' pattern, so every PR would be" >&2
+    echo "misclassified rather than matched. grep reported: ${grep_msg}" >&2
+    echo "  $var=${!var}" >&2
+    exit 1
+  fi
+done
+
 count_hub_affected=0
 count_beneficiary=0
 count_ci_only=0
@@ -118,25 +163,50 @@ count_dropped_api=0
 count_dropped_empty=0
 
 errfile=$(mktemp)
-trap 'rm -f "$errfile"' EXIT
+prfile=$(mktemp)
+trap 'rm -f "$errfile" "$prfile"' EXIT
 
 # Fetch one PR's changed-file list, retrying on rate-limit responses.
 # Prints the list on stdout; returns non-zero if every attempt failed, so the
 # caller can count the PR as dropped rather than treating an API failure as an
 # empty diff (a distinction the previous `|| echo ""` erased).
 fetch_pr_files() {
-  local pr="$1" attempt=1 out
-  while (( attempt <= 3 )); do
+  local pr="$1" attempt=1 max=3 out
+  while (( attempt <= max )); do
     if out=$(gh pr diff "$pr" --repo "$REPO" --name-only 2>"$errfile"); then
       printf '%s' "$out"
       return 0
     fi
     # Only a rate-limit response is worth waiting out. Anything else (deleted
     # PR, permissions, malformed diff) will fail identically on retry.
+    #
+    # Matching gh's human-facing stderr text is not a nice signal, but it is the
+    # only one available: gh documents exactly four exit codes (0 success, 1 any
+    # error, 2 cancelled, 4 auth required), so a rate limit is indistinguishable
+    # from a 404 by status alone. The patterns cover both of GitHub's families,
+    # primary ("API rate limit exceeded") and secondary ("You have exceeded a
+    # secondary rate limit"), plus "abuse detection" for the older wording of the
+    # latter. If GitHub ever rewords past all of them the retry simply does not
+    # fire, and the PR is counted and printed as DROPPED(api) like any other
+    # failure. That is the point of counting drops: this degrades into a visible,
+    # reported gap in the sample, never into a quietly wrong percentage.
     if ! grep -qiE 'rate limit|429|abuse detection|secondary rate' "$errfile"; then
       return 1
     fi
-    sleep $(( attempt * 5 ))
+    # Sleep between attempts only. A sleep after the final attempt buys nothing,
+    # and against a sustained rate limit over a 100-PR window it added 15s per
+    # PR (25 minutes) of pure wall-clock waste before the run gave up anyway.
+    #
+    # 5s then 10s is deliberately shorter than GitHub's own guidance, which is to
+    # honour retry-after, or x-ratelimit-reset, or failing both to wait at least
+    # a minute. This schedule therefore recovers a brief blip and gives up on a
+    # real sustained limit rather than turning a 100-PR run into a multi-hour
+    # one. Giving up is safe here only because the caller counts and prints the
+    # drop: a sustained limit shows up as a high drop rate and the warning
+    # against the beneficiary figure, which is the signal to re-run later.
+    if (( attempt < max )); then
+      sleep $(( attempt * 5 ))
+    fi
     attempt=$(( attempt + 1 ))
   done
   return 1
@@ -148,13 +218,29 @@ if [[ -n "$UNTIL" ]]; then
 fi
 
 echo "Classifying merged PRs in $REPO (limit=$LIMIT, range=$RANGE)..."
+
+# The PR list is fetched to a file first so its exit status can be checked. Fed
+# straight into the loop as `done < <(gh pr list ...)` the status is invisible,
+# and every way that call can fail (repo typo, expired token, network, a
+# malformed --since that GitHub rejects as a search qualifier) arrives at the
+# summary as zero listed PRs and prints "No PRs found in range." at exit 0. That
+# is indistinguishable from the genuine empty-window answer, and it is the same
+# silent sample shrink this tool exists to report on, one level further out.
+# Reading from a file also keeps the loop body in this shell, which the counters
+# below depend on: a `... | while read` pipe would run it in a subshell and lose
+# every count_* increment the moment the loop exits.
+if ! gh pr list --repo "$REPO" --state merged --limit "$LIMIT" --search "$RANGE" \
+     --json number,title --jq '.[] | "\(.number)\t\(.title)"' > "$prfile" 2>"$errfile"; then
+  echo "Error: gh pr list failed, so no sample was collected. This is a" >&2
+  echo "data-collection failure, not a finding about $REPO. gh reported:" >&2
+  sed 's/^/  /' "$errfile" >&2
+  exit 1
+fi
+
 echo ""
 printf "%-7s %-15s %s\n" "PR" "CLASS" "TITLE"
 printf "%s\n" "--------------------------------------------------------------"
 
-# Process substitution (not a pipe) so the counters below survive the loop --
-# a `... | while read` pipe runs the loop body in a subshell and every
-# increment to count_* is lost the moment the loop exits.
 while IFS=$'\t' read -r pr title; do
   count_listed=$((count_listed + 1))
 
@@ -192,11 +278,11 @@ while IFS=$'\t' read -r pr title; do
 
   total=$((total + 1))
   printf "%-7s %-15s %s\n" "#$pr" "$class" "${title:0:60}"
-done < <(gh pr list --repo "$REPO" --state merged --limit "$LIMIT" --search "$RANGE" --json number,title --jq '.[] | "\(.number)\t\(.title)"')
+done < "$prfile"
 
 count_unit=$((count_hub_affected + count_beneficiary + count_ci_only))
 count_dropped=$((count_dropped_api + count_dropped_empty))
-drop_rate=$(awk -v d="$count_dropped" -v l="$count_listed" \
+drop_rate=$(LC_ALL=C awk -v d="$count_dropped" -v l="$count_listed" \
   'BEGIN { printf "%.1f", (l > 0) ? (d * 100.0 / l) : 0 }')
 
 echo ""
@@ -205,7 +291,7 @@ echo "PRs listed:         $count_listed"
 echo "PRs classified:     $total"
 if [[ "$count_dropped" -gt 0 ]]; then
   echo "PRs dropped:        $count_dropped (${drop_rate}% of listed)"
-  echo "  api failure:      $count_dropped_api (gh pr diff failed after retries)"
+  echo "  api failure:      $count_dropped_api (gh pr diff failed; rate limits retried, other errors not)"
   echo "  empty diff:       $count_dropped_empty (PR reported no changed files)"
 fi
 if [[ "$total" -gt 0 ]]; then
@@ -215,7 +301,7 @@ if [[ "$total" -gt 0 ]]; then
   echo "  CI-only:       $count_ci_only (workflow files only: most skip tools fall back to full build)"
   echo "No unit trigger:   $count_no_unit (UI, docs, etc.)"
   echo ""
-  if [[ "$(awk -v r="$drop_rate" -v w="$DROP_RATE_WARN_PCT" 'BEGIN { print (r > w) ? "warn" : "ok" }')" == "warn" ]]; then
+  if [[ "$(LC_ALL=C awk -v r="$drop_rate" -v w="$DROP_RATE_WARN_PCT" 'BEGIN { print (r > w) ? "warn" : "ok" }')" == "warn" ]]; then
     echo "!! ${drop_rate}% of listed PRs were dropped (threshold: ${DROP_RATE_WARN_PCT}%). The figure below is a"
     echo "!! share of the PRs that could be classified ($total), not of the $count_listed listed in the"
     echo "!! requested window. Re-run once the dropped PRs can be fetched before treating it as a ceiling."
