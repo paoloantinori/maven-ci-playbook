@@ -4,6 +4,11 @@ A field-tested playbook for CI optimization of Maven projects, distilled from mo
 of real experiments on [Apicurio Registry](https://github.com/Apicurio/apicurio-registry),
 an open-source API and schema registry built on Maven and Quarkus.
 
+The method here is not Maven-specific and the tooling is. If you are on Gradle or
+anything else, read [Scope](#scope) first: it says which of the four measurements
+you can take today with what is shipped, and which two would need an instrument
+nobody has written.
+
 ## The thesis
 
 **Assess before you optimize.** Most CI optimization techniques' value on a given
@@ -26,22 +31,94 @@ supporting measurements, is documented in full in
 `case-studies/scalpel-affected-modules.md`. It's the origin story for this whole
 playbook.
 
+## Scope
+
+**The method is ecosystem-neutral. The tooling is Maven.**
+
+The four measurements are questions about a repository's structure and about its
+CI history, and none of the questions is Maven-specific. Two of the five
+instruments in `tools/` are: `assess-test-weight.sh` finds modules by their
+`pom.xml` and counts `src/test/**`, and `assess-dependency-closure.sh` drives `mvn
+validate` and `mvn dependency:tree`. Both exit on a repository with no root
+`pom.xml`. The other three never look at the build at all. They read merged-PR
+diffs and GitHub Actions job records through `gh`, so what produced the project is
+none of their business.
+
+| Measurement | Instrument here | On a Gradle project |
+|---|---|---|
+| 1. Per-module test-file distribution, hub detection | `tools/assess-test-weight.sh` | Maven-only. Needs an instrument nobody has written; sketch below. |
+| 2. Hub dependency closure, test scope and profiles included | `tools/assess-dependency-closure.sh` | Maven-only. Needs an instrument nobody has written; sketch below. |
+| 3. PR mix against your CI's real path filters | `tools/assess-pr-mix.sh` | Runs unchanged, but one of its three inputs comes from Measurement 2. |
+| 4. Per-job timing baseline and variance | `tools/assess-job-timings.sh` | Runs unchanged. |
+
+**What a Gradle user can run today, unchanged.** Measurement 4, completely:
+`assess-job-timings.sh` asks for a repository, a workflow name and either a run id
+or a sample size, and not one of those says anything about the build.
+`assess-experiment-accuracy.sh`, which is the experiment-stage tool rather than one
+of the four, wants the same plus the two job-name patterns it compares, and is
+equally indifferent. Measurement 3's tool also runs unchanged, because it
+classifies changed-file paths against three `grep -E` pattern sets and never
+consults a build file. Two of those three sets, `JAVA_PATTERNS` and
+`CI_PATTERNS`, are copied out of your CI workflow either way. The third,
+`HUB_CLOSURE_PATTERNS`, is Measurement 2's output, so on a Gradle reactor you
+supply it by hand from a closure you measured yourself, and the closure tool's
+`--emit-config` shortcut is not available to you. Measurements 1 and 2 are the
+ones you cannot take with what is shipped here.
+
+**What would take them.** Neither is a rewrite, and both are recorded here so the
+gap is a decision rather than an omission:
+
+- *Measurement 1* is the same counting rule with a different marker for "this
+  directory is a module": `build.gradle` or `build.gradle.kts` instead of
+  `pom.xml`, or the `include` lines in `settings.gradle[.kts]`. Gradle's Java
+  plugin puts test sources at `src/test/java` by the same convention Maven does,
+  so the counting side transfers as it stands.
+- *Measurement 2* has no single command as close as `mvn dependency:tree
+  -Dscope=test`. The nearest analogue is `./gradlew -q :<hub>:dependencies
+  --configuration testRuntimeClasspath` (and `testCompileClasspath` for the
+  compile-side read), where sibling subprojects appear as `project :name` rather
+  than as `group:artifact:version` coordinates, which is the reactor-member
+  versus third-party distinction this measurement is built on.
+  `./gradlew -q projects` gives the denominator. The awkward part is not the
+  command, it is that Gradle's configuration model has no single thing playing
+  the role Maven's `test` scope plays, so you have to decide which configuration
+  is the one your CI actually resolves before the closure means anything.
+
+Those commands were checked against Gradle's current user guide, and nothing
+here has been run against a real Gradle reactor by anyone. Treat the sketch as a
+starting point, not as a measured recipe. That is also why no Gradle instrument
+is shipped: an unvalidated tool that prints a confident share is the exact
+failure mode this repository exists to argue against, and there is no Gradle
+evidence set here to validate one against. A port with its own measurements
+behind it is welcome, per `CONTRIBUTING.md`.
+
+**The prose reaches wider than the tools, on purpose.** The technique catalog's
+survey population is 44 Java/Maven/Gradle projects, and some of what it catalogs
+is a property of GitHub Actions rather than of Maven: the cache-key pollution
+pitfall bites any `hashFiles` glob paired with `download-artifact`, whatever the
+glob matches. `playbook/02-techniques.md` says per entry which side of that line
+it sits on. Every measured number in it was taken on a Maven project, which is a
+limit on the evidence, not a limit on the question.
+
 ## Quickstart
 
 Clone to a first real measurement on your own repo, in about a minute.
 
 **Prerequisites.** The first command needs nothing but `bash` and the usual POSIX
-tools (`find`, `awk`, `sort`), so `bash --version` is the only check it requires. The
-other three tools reach GitHub through the `gh` CLI, which means `gh auth status`
-must report a logged-in account; the two of those that do their arithmetic in Python
-(`assess-job-timings.sh` and `assess-experiment-accuracy.sh`) also need `python3
---version` to answer. Measurement 2 has no tool at all, being a `mvn dependency:tree`
-walk you run yourself, so it wants `mvn -v` too.
+tools (`find`, `awk`, `sort`), so `bash --version` is the only check it requires. Of
+the other four tools, three reach GitHub through the `gh` CLI (`assess-pr-mix.sh`,
+`assess-job-timings.sh`, `assess-experiment-accuracy.sh`), which means `gh auth
+status` must report a logged-in account. The fourth, `assess-dependency-closure.sh`,
+drives Maven in your checkout instead, so it wants `mvn -v` to answer (or the
+reactor's own `mvnw`, which it prefers when it finds one). Three of the five do
+their arithmetic in Python and need `python3 --version`: the two `gh` tools that
+compute statistics, and the closure tool.
 
 **Run the one measurement that gates the rest.** `assess-test-weight.sh` takes no
-credentials, no config file and no network, and it returns in well under a second.
-Point it at any Maven reactor root, meaning the directory holding the aggregator
-`pom.xml`:
+credentials, no config file and no network, and it returns in seconds: 1.6s on this
+machine against a synthetic 20-module reactor holding 621 test files, which is the
+shape of the Apicurio Registry run shown below. Point it at any Maven reactor root,
+meaning the directory holding the aggregator `pom.xml`:
 
 ```
 $ git clone https://github.com/paoloantinori/maven-ci-playbook.git
@@ -84,11 +161,18 @@ GIB-style tools, path filters mapped 1:1 to modules) is capped before you evalua
 any of them, because PRs touching the hub's closure still run its tests: read
 `case-studies/scalpel-affected-modules.md`, which is that verdict followed all the
 way to a retirement, and spend the effort on sharding the hub's own suite instead
-(`playbook/02-techniques.md`). If no hub was found, that ceiling is still open, so
-continue with Measurements 2 and 3 in `playbook/01-assess-first.md`: how much of the
-reactor sits inside your largest module's dependency closure, and how many of your
-real merged PRs land outside it (`tools/assess-pr-mix.sh`, the first tool here that
-needs `gh` and a config file copied from your own CI path filters).
+(`playbook/02-techniques.md`). Measurement 2 then prices the cap:
+`tools/assess-dependency-closure.sh <repo-root>` defaults its hub to whatever this
+run flagged, so the two chain without a module name being copied between them.
+
+If no hub was found, that ceiling is still open, so continue with Measurements 2
+and 3 in `playbook/01-assess-first.md`: how much of the reactor sits inside your
+largest module's dependency closure (the same tool, this time with `--hub MODULE`,
+because with nothing flagged it has no hub to default to and refuses to guess one),
+and how many of your real merged PRs land outside it (`tools/assess-pr-mix.sh`, the
+first tool here that needs `gh` and a config file). `--emit-config FILE` on the
+closure tool writes the `HUB_CLOSURE_PATTERNS` half of that config straight out of
+the closure it just measured; the path-filter half you copy from your own CI.
 
 ## How to use this
 
@@ -114,8 +198,11 @@ needs `gh` and a config file copied from your own CI path filters).
 5. **Use `skills/ci-assessment/`** if you're running this playbook's method inside
    an AI coding agent (Claude Code or similar): it's a packaged workflow that runs
    the assessment tools, interprets the results per `01-assess-first.md`, and
-   produces a recommendation report with an explicit DISQUALIFIED/WORTH-AN-
-   EXPERIMENT/ADOPT-DIRECTLY verdict per technique.
+   produces a recommendation report carrying an explicit ADOPT, DISQUALIFIED or
+   NEEDS-MEASUREMENT verdict per technique. Each verdict has to cite the
+   measurement and the number it rests on, and is scored for confidence
+   separately; anything under 80 lands in an appendix saying what is still
+   unmeasured rather than in the recommendations.
 
 ## Structure
 
@@ -127,18 +214,31 @@ playbook/
 case-studies/
   scalpel-affected-modules.md      Full arc: hypothesis -> shadow group -> retirement
   dependency-analysis-quarkus.md   Three tools, three sets of blind spots
-tools/
-  assess-test-weight.sh    Per-module test-file distribution, hub detection
-  assess-pr-mix.sh         PR classification against your repo's real path filters
-  assess-job-timings.sh    Per-job CI timing, single-run and multi-run-with-variance
-  assess-experiment-accuracy.sh  Control-vs-shadow job agreement from run history
-  pr-mix-config.example.conf   Example config (Apicurio's real path filters)
+tools/                     Five tools: two read a Maven checkout, three read
+                            GitHub through gh. See "Scope" above.
+  assess-test-weight.sh          M1: per-module test files, hub detection
+  assess-dependency-closure.sh   M2: hub closure, and the pr-mix config
+  assess-pr-mix.sh               M3: PR mix vs. your real CI path filters
+  assess-job-timings.sh          M4: per-job timing, single-run and N-run
+  assess-experiment-accuracy.sh  Control-vs-shadow agreement, run history
+  lib/gh-runs.sh                 Shared gh run-scan loop (M4 + accuracy)
+  pr-mix-config.example.conf     Example config (Apicurio's real filters)
+tests/                     Fixture-and-stub regression suite: ./tests/run-tests.sh,
+                            no credentials, no network, every gh call served from
+                            a committed fixture
 skills/
   ci-assessment/           Claude Code skill: run the method, produce a report
 backlog/                   Task tracking (Backlog.md), definition-of-done wired to
                             /simplify + /code-review
-.github/workflows/ci.yml   Lint gate: bash -n, shellcheck, no-em-dash check on docs
+.github/workflows/ci.yml   Two jobs: the lint gate (bash -n, shellcheck, no-em-dash
+                            over docs) and the regression suite
+.github/dependabot.yml     Monthly bump for the SHA-pinned action in that workflow
+.shellcheckrc              source-path=SCRIPTDIR, so a local shellcheck agrees
+                            with CI
+CONTRIBUTING.md            The evidentiary standard, prose conventions, CI, backlog
+CHANGELOG.md               Notable changes, corrections to published figures first
 SECURITY.md                What the tools access, threat model, how to report
+LICENSE                    Apache License 2.0
 ```
 
 ## Security and permissions
@@ -148,7 +248,7 @@ your own `gh` credentials, so here is what they do, in short. `SECURITY.md` has
 the long version, including the commands that reproduce every claim below rather
 than asking you to take it on trust.
 
-**What they read.** Three of the tools call `gh`, and between them they issue
+**What they read.** Three of the five tools call `gh`, and between them they issue
 exactly four commands: `gh pr list` and `gh pr diff --name-only`
 (`assess-pr-mix.sh`), and `gh run list` and `gh run view --json jobs`
 (`assess-job-timings.sh` and `assess-experiment-accuracy.sh`, both through

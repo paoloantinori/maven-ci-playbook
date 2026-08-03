@@ -8,6 +8,27 @@ conditions: what structural property (from `01-assess-first.md`) has to be true 
 your project before this technique is worth evaluating, and what disqualifies it.
 Numbers are labeled by source; inferences are labeled as such.
 
+**Ecosystem scope of this catalog.** The survey behind it (Discussion #8365)
+covered 44 Java/Maven/Gradle projects, while every before/after figure it carries
+as measured evidence was taken on one Maven project (Apicurio Registry,
+Discussion #8364). The other projects appear as adoption data points,
+configuration values and third-party benchmarks, each labeled with its source,
+not as measurements taken here. So the entries do not all sit on the same side of
+the line the README's "Scope" section draws for the repository as a whole, which
+is that the method is ecosystem-neutral and the tooling is Maven. Of the nine
+entries below, six are Maven mechanisms and name
+Maven flags (plugin skips, `-T`, Surefire `forkCount`, Surefire retry, the
+Central mirror, `mvnd`); two are GitHub Actions mechanisms that do not care what
+built the project (cache splitting, path-filter job gating); and one, semantic
+affected-module detection, is a technique any build tool with a module graph can
+implement, though the instruments for deciding whether it pays are Maven-specific
+here. Of the three pitfalls at the end, the cache-key one is a GitHub Actions
+failure mode and generalizes by construction, and the other two are
+Maven-specific. That the evidence is all Maven limits the evidence, not the
+question: a non-Maven reader gets the applicability conditions as they stand, and
+has to take Measurements 1 and 2 with an instrument this repository does not
+ship.
+
 ## Plugin skip techniques (javadoc, source jars, checkstyle in test shards)
 
 **What it does:** skips non-essential Maven plugin executions (javadoc generation,
@@ -21,7 +42,7 @@ distribution, or PR mix.
 **Structural disqualifiers:** essentially none; the only cost is CI/local config
 divergence if the skip flags leak into shared `pom.xml` profiles or
 `.mvn/maven.config` instead of staying in workflow-level command-line flags (see the
-"CI-only flags" pitfall in `02-techniques.md`'s pitfalls carried over from Discussion
+"CI-only Maven flags" pitfall at the end of this file, carried over from Discussion
 #8365).
 
 **Measured evidence (Apicurio Registry, Discussion #8364):** skipping source/javadoc
@@ -112,7 +133,11 @@ is genuinely narrow (Measurement 2), and (c) a meaningful, recurring share of re
 touch modules outside that closure (Measurement 3). Quarkus (the tool's origin
 project, ~600 modules) is the paradigm case: enough width and enough
 independent-module PR traffic that affected-module detection has real modules to
-skip.
+skip. Those three conditions are properties of a module graph, not of Maven, so
+they apply unchanged to a Gradle or Bazel port of the technique. The instruments
+shipped here for (a) and (b) do not: both read `pom.xml`, and the README's
+"Scope" section says what a non-Maven reader would need instead. Condition (c) is
+measured from PR diffs and needs nothing from the build.
 
 **Structural disqualifiers, in the order they bite:**
 1. **A dominant hub.** If one module holds most of the tests, most PRs will still
@@ -266,9 +291,12 @@ which techniques above you adopt. All sourced from Discussion #8365's "Known Iss
   save on a new key, the fragmentation is self-reinforcing and invisible until a
   later `pom.xml` change invalidates everything and the incomplete cache is all
   that's left. Apicurio's July 2026 CI regression (43m -> 91m, +112%, three days
-  sustained) traced to exactly this. Generalizes beyond Maven to any `hashFiles`
-  glob + `download-artifact` combination (Node's `package-lock.json`, Gradle's
-  `*.gradle*`, Go's `go.sum`).
+  sustained) traced to exactly this. **This one is a GitHub Actions failure mode,
+  not a Maven one,** so it generalizes by construction to any `hashFiles` glob +
+  `download-artifact` combination (Node's `package-lock.json`, Gradle's
+  `*.gradle*`, Go's `go.sum`). The mechanism is the cache action's key, and the
+  only Maven-specific part is which files happened to be overlaid. The measured
+  numbers above are Apicurio's, hence Maven's; the failure mode is not.
 - **`-T` parallel builds interleave log output**, silently invalidating any
   log-scraping analysis (warning attribution, dependency-analysis tooling) unless
   the analysis step is explicitly re-run with `-T1`. See

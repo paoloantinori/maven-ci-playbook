@@ -84,15 +84,29 @@ the output to say.
 
 **Agent A -- test-weight and hub detection:**
 ```bash
-./tools/assess-test-weight.sh <target-repo-root>
+./tools/assess-test-weight.sh <target-repo-root> --sensitivity
 ```
-Return the full table, the flagged hub (if any) and its percentage, and the total
-test-file count. If the tool's category-detection undercounts or drops a directory
-silently (a directory with member `pom.xml` files nested more than one level down,
-or any `set -o pipefail` interaction with a piped `grep -q` inside the tool -- see
+Return the full table, the flagged hub (if any) and its percentage, the total
+test-file count, and the whole threshold-sensitivity ladder. If the tool's
+category-detection undercounts or drops a directory silently (a directory with
+member `pom.xml` files nested more than one level down, or any `set -o pipefail`
+interaction with a piped `grep -q` inside the tool -- see
 `playbook/01-assess-first.md`'s tooling note on exactly this class of bug), flag it;
 don't silently trust a total that looks suspiciously round or a module list that's
 missing an expected category.
+
+Two things about the hub flag that this agent must report rather than resolve.
+First, **the 40% threshold is a heuristic with no derivation behind it.** Nine
+public reactors measured on 2026-08-03 found no distributional break at 40 (see
+`playbook/01-assess-first.md`, "Where the 40% default comes from"). If the flagged
+set changes anywhere across the `--sensitivity` ladder, say so explicitly and
+report the raw share as the finding ("the largest row holds X%") instead of
+reporting "hub" as a fact about the repo. Second, **a flagged row may be a rolled-up
+category directory rather than a module.** Check whether the flagged directory has
+its own `pom.xml` and how many `pom.xml` files sit beneath it; a row covering
+hundreds of sibling modules (Camel's `components`, Quarkus's `extensions`) is not a
+hub in Measurement 1's sense and points the opposite way. Report which of the two
+it is.
 
 **Agent B -- dependency closure shape:**
 No single script for this (per `playbook/01-assess-first.md`, Measurement 2). Run,
@@ -139,7 +153,12 @@ candidate verdict:
 
 - **DISQUALIFIED** -- name the specific measurement (A/B/C/D) and the specific
   number that disqualifies it. "Hub-dominated" is not a reason; "Agent A found `app`
-  holds 61% of test files against a 40% hub threshold" is.
+  holds 61% of test files against a 40% hub threshold" is. A hub flag alone is
+  never enough to disqualify: the 40% line is an undated heuristic that nine
+  measured reactors did not support, so a DISQUALIFIED verdict resting on
+  Measurement A needs Agent B's closure or Agent C's beneficiary share behind it,
+  and a hub flag that moves across Agent A's sensitivity ladder is not a
+  disqualifying finding at all.
 - **ADOPT** -- for techniques `playbook/02-techniques.md` documents as structurally
   insensitive (plugin skips, path-filter-based job gating) with no disqualifying
   finding from Steps 2-3.
@@ -190,12 +209,14 @@ it; do not omit a section for brevity.
 
 ## Repo Profile
 - Reactor size: <default reactor module count> default, <profile> profile: <count>
-- Hub module: <name> (<percentage>% of test files) | No dominant hub found
+- Hub module: <name> (<percentage>% of test files, stable across Agent A's
+  threshold ladder | flagged only above/below <threshold>, so treat with care) |
+  No dominant hub found
 - Main CI workflow: <name>, gated by: <path-filter summary from Step 2>
 
 ## Four Measurements
 ### 1. Test-weight distribution
-<Agent A's table and hub verdict>
+<Agent A's table, hub verdict, and threshold-sensitivity ladder>
 ### 2. Dependency closure shape
 <Agent B's direct/transitive/test-scope breakdown, module counts>
 ### 3. PR mix
@@ -240,6 +261,15 @@ Mirrors the source command's own false-positive list, adapted to this domain:
   threshold, measured 2026-08-03" is. The date is not decoration: the same figure read
   49.4% before a denominator bug in the tool was fixed, and a reactor's test weight
   drifts as modules are added (see `playbook/01-assess-first.md`'s tooling note).
+- **The 40% threshold is not a measured constant, so a near-the-line hub is not a
+  finding.** It is a heuristic starting point, and an attempt to ground it against
+  nine public Maven reactors found no distributional break at 40 anywhere in the
+  sample; Infinispan is flagged at 40.1% and Flink is not flagged at 37.4%, a
+  difference of under three points that decides opposite verdicts (see
+  `playbook/01-assess-first.md`, "Where the 40% default comes from"). If Agent A's
+  `--sensitivity` ladder shows the flagged set changing, the hub verdict is the
+  threshold's and not the repo's: score any verdict resting on it no higher than
+  25 ("plausible but unmeasured") and report the raw share instead.
 - **PR-mix needs the repo's real path filters, not defaults.** A Measurement C run
   against `tools/pr-mix-config.example.conf` unmodified, or against invented generic
   patterns, is measuring nothing about the target repo. It must use Step 2's
